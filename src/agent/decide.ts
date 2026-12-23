@@ -1,0 +1,266 @@
+import { dateProblem, istDate, validDates, type DateProblem } from "../clock.ts";
+import { dayName, has, say, slotName, type Key } from "./copy.ts";
+import type { Action, Lang, Reading, State } from "./types.ts";
+
+/** What the state machine needs to know about the shipment. */
+export interface Facts {
+  reason: string;
+  remark: string;
+  brand: string;
+  item: string;
+  city: string;
+  line1: string;
+  pincode: string;
+}
+export type PinCheck = "ok" | "bad_format" | "not_served" | null;
+
+export interface Decision {
+  state: State;
+  replies: string[];
+  /** Confirmed by the customer: write this to the TMS now. */
+  action?: Action;
+  /** Ends the agent's part of the chat. */
+  end?: "opt_out" | "abuse" | "handover";
+  why?: string;
+}
+
+const CONFUSED_LIMIT = 3;
+// Pincode prefixes of the pilot cities, to notice when a new pincode belongs to another city.
+const PIN_CITY: Record<string, string> = { "11": "Delhi", "22": "Lucknow", "30": "Jaipur", "40": "Mumbai", "41": "Pune", "50": "Hyderabad", "56": "Bengaluru", "60": "Chennai", "64": "Coimbatore", "80": "Patna" };
+export const cityFor = (pincode: string, onFile: string) => PIN_CITY[pincode.slice(0, 2)] ?? onFile;
+
+export function opening(f: Facts, lang: Lang): string {
+  const key = `open_${f.reason}`;
+  const v = { brand: f.brand, item: f.item };
+  return `${say(has(key) ? key : "open_CUSTOMER_NOT_REACHABLE", lang, v)}\n${say("stop_line", lang)}`;
+}
+
+/**
+ * One customer message in, one decision out. No I/O, no AI, no clock other than clock.ts.
+ * `pin` is the TMS's answer for the pincode in this message, if there was one.
+ */
+export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCheck): Decision {
+  const s: State = structuredClone(prev);
+  const t = (k: Key, v: Record<string, string> = {}) => say(k, lang, { brand: f.brand, item: f.item, ...v });
+  const out = (...replies: string[]): Decision => ({ state: s, replies: [replies.filter(Boolean).join(" ")] });
+  const handover = (why: string, first = ""): Decision => {
+    s.pending = null;
+    return { ...out(first, t("handover")), end: "handover", why };
+  };
+
+  const saysAddress = !!(r.line1 || r.landmark || r.pincode);
+  const saysWhen = r.dayOffset !== null || r.slot !== null;
+  const actionable = saysAddress || saysWhen || r.cancel || r.prepaid || r.wantsDelivery || r.addressWrong || r.addressOk;
+
+  // 1. Safety first. These win over anything else in the message.
+  if (r.optOut) {
+    s.pending = null;
+    return { state: s, replies: [t("opted_out")], action: { kind: "opt_out" }, end: "opt_out" };
+  }
+  if (r.human) return handover("Customer asked for a person");
+  if (r.abuse && !actionable && !r.yes) {
+    s.pending = null;
+    return { ...out(t("abuse_close")), end: "abuse" };
+  }
+
+  // 2. A re-attempt is booked once. Any change after that is the desk's call.
+  if (s.booked) {
+    const { date, slot } = s.draft;
+    const sameSlot = (r.dayOffset === null || istDate(r.dayOffset) === date) && (r.slot === null || r.slot === slot);
+    const wantsChange = saysAddress || r.addressWrong || !!r.cancel || r.no || (saysWhen && !sameSlot);
+    if (wantsChange) return handover("Customer wants to change a booked delivery");
+    if (r.priceAsk) return out(t("no_price_promise"));
+    if (r.prepaid) return handover("Customer wants to pay online after booking");
+    if (r.thanks || r.yes) return out(t("welcome"));
+    return out(t("already_booked", { day: dayName(date!, lang), slot: slotName(slot!, lang) }));
+  }
+
+  const lead = r.priceAsk ? t("no_price_promise") : "";
+  if (r.priceAsk && !actionable && !s.pending) {
+    s.asking = "choice";
+    return out(lead);
+  }
+
+  // 3. Answer to a read-back.
+  if (s.pending) {
+    const p = s.pending;
+    const changesIt =
+      (p.kind === "reattempt" && ((r.dayOffset !== null && istDate(r.dayOffset) !== p.date) || (r.slot !== null && r.slot !== p.slot))) ||
+      (p.kind === "address" && ((r.line1 && r.line1 !== p.line1) || (r.landmark && r.landmark !== p.landmark) || (r.pincode && r.pincode !== p.pincode))) ||
+      (p.kind !== "rto" && !!r.cancel) ||
+      (p.kind === "rto" && (r.wantsDelivery || r.prepaid)) ||
+      (p.kind !== "address" && (saysAddress || r.addressWrong)) ||
+      (p.kind !== "prepaid" && p.kind !== "rto" && r.prepaid) ||
+      (p.kind === "prepaid" && saysWhen && !r.yes);
+    if (r.yes && !r.no && !changesIt && !r.priceAsk) {
+      if (p.kind === "prepaid" && saysWhen) mergeWhen();
+      s.pending = null;
+      s.asking = null;
+      s.confused = 0;
+      return { state: s, replies: [], action: p };
+    }
+    // "Yes, cancel it" to a return read-back is still a yes to the same thing.
+    if (p.kind === "rto" && r.cancel && !r.no && !r.priceAsk) {
+      s.pending = null;
+      return { state: s, replies: [], action: p };
+    }
+    if (!changesIt) {
+      if (r.no) {
+        s.pending = null;
+        s.asking = null;
+        if (p.kind === "reattempt") s.draft = { ...s.draft, date: undefined, slot: undefined };
+        if (p.kind === "address") s.draft = { date: s.draft.date, slot: s.draft.slot };
+        if (p.kind === "rto") return out(lead, t("ask_when", { days: days() }));
+        return out(lead, t("what_to_change"));
+      }
+      if (++s.confused >= CONFUSED_LIMIT) return handover("Customer did not confirm after several tries");
+      return out(lead, r.offTopic ? t("off_topic") : "", readBack(p));
+    }
+    s.pending = null; // something changed: work out the new plan and read it back again
+  }
+
+  // 4. Work out what the customer wants now.
+  mergeWhen();
+  if (r.line1) s.draft.line1 = r.line1;
+  if (r.landmark) s.draft.landmark = r.landmark;
+
+  if (r.cancel) return propose({ kind: "rto", reason: r.cancel === "not_ordered" ? "Customer says not ordered" : "Customer no longer wants it" });
+
+  let pinNote = "";
+  if (r.pincode) {
+    if (pin === "ok") s.draft.pincode = r.pincode;
+    else {
+      s.draft.pincode = undefined;
+      pinNote = t(pin === "not_served" ? "pin_not_served" : "pin_format", { pincode: r.pincode });
+    }
+  }
+
+  if (r.addressOk) s.addressDone = true;
+  const addressStarted = !!(s.draft.line1 || s.draft.landmark || s.draft.pincode || pinNote);
+  const needsAddress = !s.addressDone && (f.reason === "ADDRESS_ISSUE" || addressStarted || r.addressWrong);
+  if (r.addressWrong || saysAddress) s.addressDone = false;
+
+  if (r.prepaid && !s.prepaidDone) return propose({ kind: "prepaid" });
+
+  if ((needsAddress || r.addressWrong) && (addressStarted || r.addressWrong || saysWhen || r.wantsDelivery || r.yes)) return collectAddress();
+
+  if (s.draft.date || s.draft.slot || r.wantsDelivery || s.addressDone || s.prepaidDone) {
+    if (!saysWhen && !r.wantsDelivery && !r.addressOk && s.asking === "when" && !r.yes) return confused();
+    return collectWhen();
+  }
+
+  // 5. Nothing usable. A bare "yes" to an either/or question lands here too.
+  if (r.yes && f.reason !== "CUSTOMER_REFUSED" && f.reason !== "COD_NOT_READY" && s.asking !== "choice") return collectWhen();
+  return confused();
+
+  // ---- helpers ----
+  function days() {
+    return validDates().map((d) => dayName(d, lang)).join(", ");
+  }
+  function mergeWhen() {
+    if (r.dayOffset !== null) s.draft.date = istDate(r.dayOffset);
+    if (r.slot) s.draft.slot = r.slot;
+  }
+  function readBack(a: Action): string {
+    if (a.kind === "reattempt") return t("confirm_reattempt", { day: dayName(a.date, lang), slot: slotName(a.slot, lang) });
+    if (a.kind === "address") return t("confirm_address", { ...a });
+    if (a.kind === "prepaid") return t("confirm_prepaid");
+    if (a.kind === "rto") return t(a.reason.includes("not ordered") ? "confirm_rto_not_ordered" : "confirm_rto_not_wanted");
+    return "";
+  }
+  function propose(a: Action): Decision {
+    s.pending = a;
+    s.asking = null;
+    s.confused = 0;
+    return out(lead, readBack(a));
+  }
+  function collectAddress(): Decision {
+    s.confused = 0;
+    const d = s.draft;
+    // The courier only needed a landmark: keep the street and pincode we already have.
+    const landmarkOnly = /landmark/i.test(f.remark) && !!d.landmark && !d.line1 && !d.pincode && !pinNote;
+    // The street is fine and only the pincode was wrong.
+    const line1 = d.line1 ?? (landmarkOnly ? f.line1 : undefined);
+    const pincode = d.pincode ?? (landmarkOnly ? f.pincode : undefined);
+    if (pinNote) {
+      s.asking = "pincode";
+      return out(lead, pinNote);
+    }
+    if (!line1) {
+      s.asking = "line1";
+      return out(lead, t("ask_line1"));
+    }
+    if (!d.landmark) {
+      s.asking = "landmark";
+      return out(lead, t("ask_landmark"));
+    }
+    if (!pincode) {
+      s.asking = "pincode";
+      return out(lead, t("ask_pincode"));
+    }
+    return propose({ kind: "address", line1, landmark: d.landmark, city: cityFor(pincode, f.city), pincode });
+  }
+  function collectWhen(note = ""): Decision {
+    const { date, slot } = s.draft;
+    s.confused = 0;
+    if (!date) {
+      s.asking = "when";
+      return out(lead, note, t("ask_when", { days: days() }));
+    }
+    const problem: DateProblem | null = dateProblem(date, slot);
+    if (problem) {
+      s.draft.date = undefined;
+      s.asking = "when";
+      return out(lead, t(`bad_${problem}`), t("ask_when", { days: days() }));
+    }
+    if (!slot) {
+      s.asking = "slot";
+      return out(lead, t("ask_slot", { day: dayName(date, lang) }));
+    }
+    return propose({ kind: "reattempt", date, slot });
+  }
+  function confused(): Decision {
+    if (++s.confused >= CONFUSED_LIMIT) return handover("Agent could not understand the customer");
+    const first = r.offTopic ? t("off_topic") : r.yes || r.thanks ? "" : t("unclear");
+    let ask: string;
+    if (s.asking === "line1" || s.asking === "landmark" || s.asking === "pincode") ask = t(`ask_${s.asking}`);
+    else if (s.asking === "choice" || (f.reason === "CUSTOMER_REFUSED" && !s.asking)) ask = t("which_one");
+    else if (f.reason === "COD_NOT_READY" && !s.asking) ask = t("online_or_cash");
+    else if (f.reason === "ADDRESS_ISSUE" && !s.addressDone) {
+      s.asking = "line1";
+      ask = t("ask_line1");
+    } else {
+      s.asking = "when";
+      ask = t("ask_when", { days: days() });
+    }
+    return out(lead, first, ask);
+  }
+}
+
+/** What to say once the TMS has accepted a write, and what to ask next. */
+export function afterWrite(s: State, a: Action, f: Facts, lang: Lang, link: string): string {
+  const t = (k: Key, v: Record<string, string> = {}) => say(k, lang, { brand: f.brand, item: f.item, ...v });
+  if (a.kind === "reattempt") {
+    s.booked = true;
+    s.draft = { date: a.date, slot: a.slot };
+    return t("done_reattempt", { day: dayName(a.date, lang), slot: slotName(a.slot, lang) });
+  }
+  if (a.kind === "rto") return t("done_rto");
+  if (a.kind === "opt_out") return "";
+
+  // An address or payment change does not move the parcel. It still needs a delivery slot.
+  if (a.kind === "address") s.addressDone = true;
+  if (a.kind === "prepaid") s.prepaidDone = true;
+  const done = a.kind === "address" ? t("done_address") : t("done_prepaid", { link });
+  const { date, slot } = s.draft;
+  if (a.kind === "prepaid" && f.reason === "ADDRESS_ISSUE" && !s.addressDone) {
+    s.asking = "line1";
+    return `${done} ${t("ask_line1")}`;
+  }
+  if (date && slot && !dateProblem(date, slot)) {
+    s.pending = { kind: "reattempt", date, slot };
+    return `${done} ${t("confirm_reattempt", { day: dayName(date, lang), slot: slotName(slot, lang) })}`;
+  }
+  s.asking = "when";
+  return `${done} ${t("ask_when", { days: validDates().map((d) => dayName(d, lang)).join(", ") })}`;
+}

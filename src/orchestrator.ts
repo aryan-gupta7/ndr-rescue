@@ -1,0 +1,270 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { afterWrite, decide, opening, type Facts, type PinCheck } from "./agent/decide.ts";
+import { say } from "./agent/copy.ts";
+import { newState, LANGS, type Action, type Lang, type State } from "./agent/types.ts";
+import { understand } from "./agent/understand.ts";
+import { clock } from "./clock.ts";
+import { config } from "./config.ts";
+import { all, one, type Row } from "./db.ts";
+import { logEvent } from "./events.ts";
+import { tmsFor } from "./tenants.ts";
+import type { Ndr } from "./tms/client.ts";
+import { dueWrites, requestWrite, sendWrite, type WriteResult } from "./writeback.ts";
+
+const now = () => new Date(clock.now());
+const load = (id: string) => one("select * from conversations where id=$1", [id]) as Promise<Row>;
+
+// One message at a time per conversation, so two quick messages cannot both act.
+const queues = new Map<string, Promise<unknown>>();
+export function inOrder<T>(id: string, job: () => Promise<T>): Promise<T> {
+  const run = (queues.get(id) ?? Promise.resolve()).then(job, job);
+  const settled = run.catch(() => {});
+  queues.set(id, settled);
+  settled.then(() => queues.get(id) === settled && queues.delete(id));
+  return run;
+}
+
+// ---- Creating conversations ---------------------------------------------------------------------
+
+/** STOP covers every shipment to the same phone. Sandbox-made NDRs all share one phone, so for those it covers one shipment. */
+function customerKey(n: Ndr): string {
+  const who = n.ndr_id.startsWith("NDRSB") ? `${n.customer.phone}:${n.awb}` : n.customer.phone;
+  return createHash("sha256").update(who).digest("hex").slice(0, 24);
+}
+
+function firstLang(n: Ndr): Lang {
+  const l = n.customer.preferred_language;
+  if (LANGS.includes(l as Lang)) return l as Lang;
+  return ["Chennai", "Coimbatore"].includes(n.address.city) ? "ta" : "en";
+}
+
+/** Adds an NDR once. Returns the conversation, new or existing. */
+export async function addNdr(tenant: string, n: Ndr, source: "live" | "demo" | "eval"): Promise<{ conv: Row; isNew: boolean }> {
+  const row = await one(
+    `insert into conversations (id, token, tenant_id, source, ndr_id, awb, brand, reason_code, courier_remark, attempt_no, attempted_at,
+       cod_amount, item, customer_name, phone, customer_key, line1, landmark, city, pincode, lang, state, created_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+     on conflict (tenant_id, ndr_id) do nothing returning *`,
+    [randomUUID(), randomBytes(18).toString("base64url"), tenant, source, n.ndr_id, n.awb, n.brand, n.reason_code, n.courier_remark ?? "", n.attempt_no, n.attempted_at,
+      n.cod_amount, n.items?.[0]?.name ?? "order", n.customer.name, n.customer.phone, customerKey(n), n.address.line1, n.address.landmark ?? "", n.address.city, n.address.pincode,
+      firstLang(n), JSON.stringify(newState()), now()],
+  );
+  if (row) {
+    await logEvent(row.id, "tms", "ndr_received", `${n.reason_code}, attempt ${n.attempt_no}`);
+    return { conv: row, isNew: true };
+  }
+  return { conv: (await one("select * from conversations where tenant_id=$1 and ndr_id=$2", [tenant, n.ndr_id]))!, isNew: false };
+}
+
+export const hasOptedOut = async (c: Row) => !!(await one("select 1 from opt_outs where tenant_id=$1 and customer_key=$2", [c.tenant_id, c.customer_key]));
+
+// ---- Sending ------------------------------------------------------------------------------------
+
+/**
+ * The only way a message reaches a customer. The opt-out check lives here so that no caller can skip it.
+ * `final` is used once: to confirm the opt-out itself.
+ */
+export async function send(c: Row, sender: "agent" | "ops", text: string, final = false): Promise<string | null> {
+  if (!text) return null;
+  if (!final && (await hasOptedOut(c))) {
+    await logEvent(c.id, "system", "message_blocked", "Customer has opted out", false);
+    return null;
+  }
+  await one("insert into messages (conversation_id, sender, text, at) values ($1,$2,$3,$4)", [c.id, sender, text, now()]);
+  await one("update conversations set last_message_at=$2, waiting_since=$2 where id=$1", [c.id, now()]);
+  return text;
+}
+
+const facts = (c: Row): Facts => ({ reason: c.reason_code, remark: c.courier_remark, brand: c.brand, item: c.item, city: c.city, line1: c.line1, pincode: c.pincode });
+
+export async function openConversation(id: string): Promise<string[]> {
+  const c = await load(id);
+  if (await hasOptedOut(c)) {
+    await setStatus(id, "opted_out", "opt_out");
+    return [];
+  }
+  await one("update conversations set status='open', outcome=null, controlled_by='agent', attention_reason=null, resolved_at=null, reminder_sent_at=null, state=$2, opened_at=coalesce(opened_at,$3) where id=$1", [id, JSON.stringify(newState()), now()]);
+  await logEvent(id, "agent", "chat_opened", `Language: ${c.lang}`);
+  const text = await send(c, "agent", opening(facts(c), c.lang));
+  return text ? [text] : [];
+}
+
+async function setStatus(id: string, status: string, outcome: string | null, attention: string | null = null) {
+  const ended = ["rescued", "rto", "opted_out", "closed"].includes(status);
+  await one("update conversations set status=$2, outcome=coalesce($3,outcome), attention_reason=$4, resolved_at=case when $5 then coalesce(resolved_at,$6) else resolved_at end where id=$1", [id, status, outcome, attention, ended, now()]);
+}
+
+export async function toOps(id: string, why: string) {
+  await setStatus(id, "needs_ops", null, why);
+  await logEvent(id, "agent", "handed_to_desk", why);
+}
+
+// ---- Handling a customer message ----------------------------------------------------------------
+
+/** Saves the message, acts on it (including the TMS write), and returns what we replied. */
+export const handleMessage = (id: string, text: string) => inOrder(id, () => handle(id, text));
+
+async function handle(id: string, text: string): Promise<string[]> {
+  let c = await load(id);
+  const last = await one("select text from messages where conversation_id=$1 and sender='agent' order by id desc limit 1", [id]);
+  await one("insert into messages (conversation_id, sender, text, at) values ($1,'customer',$2,$3)", [id, text, now()]);
+  await one("update conversations set last_message_at=$2, first_reply_at=coalesce(first_reply_at,$2), waiting_since=null where id=$1", [id, now()]);
+  if (await hasOptedOut(c)) return [];
+
+  const state = c.state as State;
+  const { reading, by, costInr } = await understand(text, state, c.customer_name, last?.text ?? "");
+  const lang: Lang = reading.lang ?? c.lang;
+  if (lang !== c.lang || costInr) {
+    if (lang !== c.lang) await logEvent(id, "agent", "language_changed", `${c.lang} to ${lang}`);
+    await one("update conversations set lang=$2, llm_cost_inr=llm_cost_inr+$3 where id=$1", [id, lang, costInr]);
+    c = await load(id);
+  }
+
+  // The desk has this chat, so the agent stays quiet. STOP still works.
+  if ((c.controlled_by === "ops" || c.status === "needs_ops") && !reading.optOut) {
+    await one("update conversations set attention_reason=coalesce(attention_reason,'Customer replied') where id=$1", [id]);
+    return [];
+  }
+  if (c.status === "rto" && !reading.optOut) {
+    if (reading.thanks || reading.yes) return keep(await send(c, "agent", say("welcome", lang)));
+    await toOps(id, "Customer wrote after the return was confirmed");
+    return keep(await send(c, "agent", say("handover", lang)));
+  }
+
+  // A confirmed write is still on its way to the TMS. Don't start a second one.
+  if (!reading.optOut && !reading.human && (await writeInFlight(id))) return keep(await send(c, "agent", say("write_delayed", lang)));
+
+  const f = facts(c);
+  const pin = await checkPincode(c, reading.pincode);
+  const d = decide(state, reading, f, lang, pin);
+  await logEvent(id, "agent", "message_read", `Read by ${by}${d.action ? `, confirmed: ${d.action.kind}` : d.state.pending ? `, read back: ${d.state.pending.kind}` : ""}`);
+  await saveState(id, d.state);
+
+  if (d.action?.kind === "opt_out") return optOut(c, d.action, d.replies[0]!);
+  if (d.end === "handover") {
+    await toOps(id, d.why!);
+  } else if (d.end === "abuse") {
+    await setStatus(id, "closed", "abuse");
+    await logEvent(id, "agent", "closed_politely", "Abusive message");
+  } else if (c.status === "closed") {
+    await setStatus(id, "open", null); // came back after a polite close
+  }
+  if (d.action) return act(c, d.state, d.action, lang);
+
+  const sent: string[] = [];
+  for (const r of d.replies) sent.push(...keep(await send(c, "agent", r)));
+  return sent;
+}
+
+const writeInFlight = (id: string) => one("select 1 from writes where conversation_id=$1 and status='pending'", [id]);
+const keep = (t: string | null) => (t ? [t] : []);
+const saveState = (id: string, s: State) => one("update conversations set state=$2 where id=$1", [id, JSON.stringify(s)]);
+
+async function checkPincode(c: Row, pincode: string | null): Promise<PinCheck> {
+  if (!pincode) return null;
+  if (!/^[1-9]\d{5}$/.test(pincode)) return "bad_format";
+  try {
+    const p = await (await tmsFor(c.tenant_id)).pincode(pincode);
+    return !p.valid ? "bad_format" : p.serviceable ? "ok" : "not_served";
+  } catch {
+    return "ok"; // lookup is down: the address write checks the pincode again
+  }
+}
+
+async function optOut(c: Row, action: Action, text: string): Promise<string[]> {
+  // Our own block goes in first, so nothing can be sent even if the TMS is down.
+  await one("insert into opt_outs (tenant_id, customer_key) values ($1,$2) on conflict do nothing", [c.tenant_id, c.customer_key]);
+  await setStatus(c.id, "opted_out", "opt_out");
+  await logEvent(c.id, "agent", "opted_out", "Customer asked us to stop", true);
+  await one("update conversations set status='opted_out', outcome='opt_out', attention_reason=null where tenant_id=$1 and customer_key=$2 and status in ('open','needs_ops','backlog')", [c.tenant_id, c.customer_key]);
+  const sent = await send(c, "agent", text, true);
+  const r = await requestWrite(c, action, "agent", await tmsFor(c.tenant_id));
+  if (r.status === "failed") await one("update conversations set attention_reason=$2 where id=$1", [c.id, `Opt-out not saved in TMS: ${r.message}`]);
+  return keep(sent);
+}
+
+async function act(c: Row, s: State, action: Action, lang: Lang): Promise<string[]> {
+  const result = await requestWrite(c, action, "agent", await tmsFor(c.tenant_id));
+  return keep(await finish(c, s, action, lang, result));
+}
+
+/** Turns a write result into a status and one honest message. Also used by the retry worker. */
+async function finish(c: Row, s: State, action: Action, lang: Lang, result: WriteResult): Promise<string | null> {
+  if (result.status === "done") {
+    const text = afterWrite(s, action, facts(c), lang, result.shipment?.payment_link ?? "");
+    await saveState(c.id, s);
+    await applyOutcome(c.id, action);
+    return send(c, "agent", text);
+  }
+  if (result.status === "pending") return send(c, "agent", say("write_delayed", lang));
+  if (action.kind === "address" && ["NOT_SERVICEABLE", "BAD_PINCODE"].includes(result.code)) {
+    s.draft.pincode = undefined;
+    s.asking = "pincode";
+    await saveState(c.id, s);
+    return send(c, "agent", say(result.code === "BAD_PINCODE" ? "pin_format" : "pin_not_served", lang, { pincode: action.pincode }));
+  }
+  if (result.code === "OPTED_OUT") {
+    await one("insert into opt_outs (tenant_id, customer_key) values ($1,$2) on conflict do nothing", [c.tenant_id, c.customer_key]);
+    await setStatus(c.id, "opted_out", "opt_out");
+    return null;
+  }
+  await toOps(c.id, `TMS write failed: ${result.message}`);
+  return send(c, "agent", say("handover", lang));
+}
+
+export async function applyOutcome(id: string, a: Action) {
+  if (a.kind === "reattempt") {
+    await one("update conversations set scheduled_date=$2, scheduled_slot=$3 where id=$1", [id, a.date, a.slot]);
+    // Keep "address_update" or "prepaid" as the outcome when that is what made the delivery possible.
+    const prior = await one("select kind from writes where conversation_id=$1 and status='done' and kind in ('address','prepaid') order by id desc limit 1", [id]);
+    await setStatus(id, "rescued", prior ? (prior.kind === "address" ? "address_update" : "prepaid") : "reattempt");
+  } else if (a.kind === "address") {
+    await one("update conversations set outcome='address_update', line1=$2, landmark=$3, city=$4, pincode=$5 where id=$1", [id, a.line1, a.landmark, a.city, a.pincode]);
+  } else if (a.kind === "prepaid") {
+    await one("update conversations set outcome='prepaid' where id=$1", [id]);
+  } else if (a.kind === "rto") {
+    await setStatus(id, "rto", "rto");
+  }
+}
+
+// ---- Background work ----------------------------------------------------------------------------
+
+/** Writes that hit a temporary fault. Same row, same key. */
+export async function retryWrites() {
+  for (const w of await dueWrites()) {
+    await inOrder(w.conversation_id, async () => {
+      const row = await one("select * from writes where id=$1 and status='pending'", [w.id]);
+      if (!row) return;
+      const c = await load(w.conversation_id);
+      const result = await sendWrite(row, await tmsFor(row.tenant_id), "background");
+      if (result.status === "pending") return; // the customer already knows it is delayed
+      if (row.requested_by === "ops") {
+        if (result.status === "done") await applyOutcome(c.id, row.payload);
+        else await one("update conversations set attention_reason=$2 where id=$1", [c.id, `TMS write failed: ${result.message}`]);
+      } else if (row.kind !== "opt_out") {
+        await finish(c, c.state, row.payload, c.lang, result);
+      }
+    });
+  }
+}
+
+/** One reminder, then the desk. */
+export async function chaseSilent() {
+  const ago = (min: number) => new Date(clock.now() - min * 60_000);
+  const quiet = await all("select id from conversations where status='open' and controlled_by='agent' and waiting_since <= $1 order by waiting_since limit 100", [ago(Math.min(config.reminderAfterMin, config.handoverAfterMin))]);
+  for (const { id } of quiet) {
+    await inOrder(id, async () => {
+      const c = await load(id);
+      if (c.status !== "open" || c.controlled_by !== "agent" || !c.waiting_since || (await writeInFlight(id))) return;
+      if (!c.reminder_sent_at) {
+        if (c.waiting_since > ago(config.reminderAfterMin)) return;
+        await one("update conversations set reminder_sent_at=$2 where id=$1", [id, now()]);
+        await logEvent(id, "agent", "reminder_sent");
+        await send(c, "agent", say("reminder", c.lang, { brand: c.brand, item: c.item }));
+      } else if (c.waiting_since <= ago(config.handoverAfterMin)) {
+        if (!c.first_reply_at) await one("update conversations set outcome='no_reply' where id=$1", [id]);
+        await toOps(id, "No reply after one reminder");
+      }
+    });
+  }
+}
