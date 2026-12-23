@@ -1,0 +1,20 @@
+# Render blueprint. Secrets are typed in on Render, never kept here.
+services:
+  - type: web
+    name: ndr-rescue
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - { key: NODE_VERSION, value: "24" }
+      - { key: EVAL_HOOKS, value: "1" }
+      - { key: DEMO_MODE, value: "1" }
+      - { key: WEBHOOK_SECRET, generateValue: true }
+      - { key: PUBLIC_URL, sync: false }
+      - { key: DATABASE_URL, sync: false }
+      - { key: TMS_API_KEY, sync: false }
+      - { key: DEMO_TMS_API_KEY, sync: false }
+      - { key: CONSOLE_PASSWORD, sync: false }
