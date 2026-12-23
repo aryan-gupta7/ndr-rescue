@@ -1,6 +1,6 @@
 import { llmEnabled, readByLlm } from "./llm.ts";
 import { maskForLlm } from "./mask.ts";
-import { readByRules, rulesAreEnough } from "./rules.ts";
+import { amendLine, readByRules, rulesAreEnough } from "./rules.ts";
 import type { Field, Reading, State } from "./types.ts";
 
 const FIELDS: (Field | string | null)[] = ["line1", "landmark", "pincode"];
@@ -12,8 +12,10 @@ const FIELDS: (Field | string | null)[] = ["line1", "landmark", "pincode"];
  * 3. Everything else is masked and read by the LLM. If that fails, the rules' reading stands.
  */
 export async function understand(text: string, state: State, customerName: string, lastAgentText: string): Promise<{ reading: Reading; by: "rules" | "llm"; costInr: number }> {
-  const asked = FIELDS.includes(state.asking) ? (state.asking as Field) : null;
+  const editing = state.pending?.kind === "address" && /\d|०|௦/.test(text) ? state.pending.line1 : null;
+  const asked = FIELDS.includes(state.asking) ? (state.asking as Field) : editing ? "line1" : null;
   const rules = readByRules(text, asked);
+  if (editing && rules.line1) rules.line1 = amendLine(editing, rules.line1);
   if (!llmEnabled() || asked || rulesAreEnough(rules, text, !!state.pending)) return { reading: rules, by: "rules", costInr: 0 };
 
   const r = await readByLlm(maskForLlm(text, customerName), maskForLlm(lastAgentText, customerName));
