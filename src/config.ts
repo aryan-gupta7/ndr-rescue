@@ -11,6 +11,7 @@ export const config = {
 
   tmsBaseUrl: (e.TMS_BASE_URL ?? "https://d2fx6o52qv8n2b.cloudfront.net").replace(/\/$/, ""),
   tmsApiKey: e.TMS_API_KEY ?? "", // the live tenant; empty = no polling
+  demoTmsApiKey: e.DEMO_TMS_API_KEY ?? "", // for visitors' test shipments; empty = use the live key
   webhookSecret: e.WEBHOOK_SECRET ?? "",
   pollEverySec: num(e.POLL_EVERY_SEC, 120),
 

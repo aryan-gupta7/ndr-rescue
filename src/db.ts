@@ -8,6 +8,8 @@ interface Db {
 }
 
 let db: Db;
+/** Queries sent so far. A test uses it to prove that an idle poll sends none. */
+export const dbStats = { queries: 0 };
 
 export async function initDb(opts: { memory?: boolean } = {}) {
   const schema = readFileSync(new URL("./schema.sql", import.meta.url), "utf8");
@@ -26,5 +28,5 @@ export async function initDb(opts: { memory?: boolean } = {}) {
 }
 
 export const closeDb = () => db.close();
-export const all = async <T = Row>(sql: string, params: unknown[] = []) => (await db.query(sql, params)).rows as T[];
-export const one = async <T = Row>(sql: string, params: unknown[] = []) => ((await db.query(sql, params)).rows[0] as T) ?? null;
+export const all = async <T = Row>(sql: string, params: unknown[] = []) => { dbStats.queries++; return (await db.query(sql, params)).rows as T[]; };
+export const one = async <T = Row>(sql: string, params: unknown[] = []) => (await all<T>(sql, params))[0] ?? null;

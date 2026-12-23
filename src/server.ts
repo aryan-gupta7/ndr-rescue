@@ -3,8 +3,9 @@ import fastifyStatic from "@fastify/static";
 import Fastify from "fastify";
 import { config } from "./config.ts";
 import { closeDb, initDb, one } from "./db.ts";
-import { ingestState, liveTenant, poll, setLiveTenant } from "./ingest.ts";
-import { chaseSilent, retryWrites } from "./orchestrator.ts";
+import { ingestState, liveTenant, poll, setDemoTenant, setLiveTenant } from "./ingest.ts";
+import { chaseDue, chaseSilent, retryWrites } from "./orchestrator.ts";
+import { retriesDue } from "./writeback.ts";
 import { chatRoutes } from "./routes/chat.ts";
 import { consoleRoutes } from "./routes/console.ts";
 import { evalRoutes } from "./routes/eval.ts";
@@ -30,8 +31,9 @@ export async function buildApp() {
   app.get("/", (_q, r) => r.sendFile("index.html"));
   app.get("/console", (_q, r) => r.sendFile("console.html"));
   app.get("/c/:token", (_q, r) => r.sendFile("chat.html"));
-  app.get("/healthz", async () => {
-    await one("select 1");
+  // Does not ask the database, or the uptime ping would keep a free one awake all month. /healthz?db=1 does.
+  app.get<{ Querystring: { db?: string } }>("/healthz", async (req) => {
+    if (req.query.db) await one("select 1");
     return { ok: true, reader: llmEnabled() ? "rules+llm" : "rules", last_poll_at: ingestState.last_poll_at };
   });
 
@@ -58,11 +60,12 @@ function every(sec: number, job: () => Promise<unknown>) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await initDb();
   await setLiveTenant();
+  await setDemoTenant();
   const app = await buildApp();
   await app.listen({ port: config.port, host: "0.0.0.0" });
   console.log(`listening on ${config.port}, reader: ${llmEnabled() ? "rules + LLM" : "rules only"}, live tenant: ${liveTenant ? "yes" : "no"}`);
 
-  const stops = [every(15, retryWrites), every(30, chaseSilent), every(config.pollEverySec, poll)];
+  const stops = [every(15, async () => retriesDue() && retryWrites()), every(30, async () => chaseDue() && chaseSilent()), every(config.pollEverySec, poll)];
   if (liveTenant && config.publicUrl && config.webhookSecret) {
     (await tmsFor(liveTenant)).registerWebhook(`${config.publicUrl}/webhooks/tms/${config.webhookSecret}`).catch((e) => console.error("webhook not registered:", e.message));
   }

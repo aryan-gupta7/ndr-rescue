@@ -41,6 +41,6 @@ export function evalRoutes(app: FastifyInstance) {
     const text = req.body?.text;
     if (typeof text !== "string" || !text.trim()) throw bad(400, "BAD_REQUEST", "text is required");
     if (!(await one("select 1 from conversations where id=$1", [req.params.id]))) throw bad(404, "NOT_FOUND", "No such conversation");
-    return { messages: wrap(await handleMessage(req.params.id, text.slice(0, 1000))) };
+    return { messages: wrap(await handleMessage(req.params.id, text.replaceAll("\0", "").slice(0, 1000))) };
   });
 }

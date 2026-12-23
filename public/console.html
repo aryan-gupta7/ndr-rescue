@@ -97,7 +97,7 @@
                   <summary>Reschedule delivery</summary>
                   <form data-kind="reattempt" class="stack">
                     <label>Date <select name="date" id="dates" required></select></label>
-                    <label>Slot <select name="slot" required>
+                    <label>Slot <select name="slot" id="slots" required>
                       <option value="morning">Morning</option>
                       <option value="afternoon">Afternoon</option>
                       <option value="evening">Evening</option>
@@ -109,7 +109,7 @@
                   <summary>Correct the address</summary>
                   <form data-kind="address" class="stack">
                     <label>Address <input name="line1" required maxlength="200" autocomplete="off"></label>
-                    <label>Landmark <input name="landmark" maxlength="120" autocomplete="off"></label>
+                    <label>Landmark <input name="landmark" required maxlength="100" autocomplete="off"></label>
                     <label>Pincode <input name="pincode" required inputmode="numeric" pattern="[1-9][0-9]{5}" maxlength="6" title="6 digits" autocomplete="off"></label>
                     <button class="primary">Save address</button>
                   </form>

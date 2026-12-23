@@ -34,7 +34,7 @@ export const maskAddress = (line1: string, city: string, pincode: string) =>
   [line1 && "••••", city, pincode && `${pincode.slice(0, 3)}•••`].filter(Boolean).join(", ");
 /** Hides phone numbers inside free text shown on the console. */
 export const maskText = (t: string) =>
-  t.replace(/(?<!\d)(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?!\d)/g, (m) => `••••••${m.slice(-4)}`);
+  t.replace(EMAIL, "••••@••••").replace(/(?<!\d)(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?!\d)/g, (m) => `••••••${m.slice(-4)}`);
 
 /** Also hides pincodes and the given address parts. Used until the desk takes over a chat. */
 export function maskChat(t: string, addressParts: string[]): string {

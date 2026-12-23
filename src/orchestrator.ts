@@ -10,7 +10,7 @@ import { logEvent } from "./events.ts";
 import { tmsFor } from "./tenants.ts";
 import { TmsError, type Ndr, type Shipment } from "./tms/client.ts";
 import type { Priority } from "./tms/limiter.ts";
-import { cancelPending, dueWrites, requestWrite, sendWrite, type WriteResult } from "./writeback.ts";
+import { cancelPending, dueWrites, planRetries, requestWrite, sendWrite, type WriteResult } from "./writeback.ts";
 
 const now = () => new Date(clock.now());
 const load = (id: string) => one("select * from conversations where id=$1", [id]) as Promise<Row>;
@@ -33,10 +33,13 @@ function customerKey(n: Ndr): string {
   return createHash("sha256").update(who).digest("hex").slice(0, 24);
 }
 
+// In the pilot pack, every customer in these cities with a language on file has this one. In the other three it is English.
+const CITY_LANG: Record<string, Lang> = { Chennai: "ta", Coimbatore: "ta", Delhi: "hi", Mumbai: "hi", Patna: "hi", Lucknow: "hi", Jaipur: "hi" };
+
 function firstLang(n: Ndr): Lang {
   const l = n.customer.preferred_language;
   if (LANGS.includes(l as Lang)) return l as Lang;
-  return ["Chennai", "Coimbatore"].includes(n.address.city) ? "ta" : "en";
+  return CITY_LANG[n.address.city] ?? "en";
 }
 
 /** Adds an NDR once. Returns the conversation, new or existing. */
@@ -73,6 +76,7 @@ export async function send(c: Row, sender: "agent" | "ops", text: string, final 
   }
   await one("insert into messages (conversation_id, sender, text, at, client_id) values ($1,$2,$3,$4,$5) on conflict do nothing", [c.id, sender, text, now(), clientId]);
   await one("update conversations set last_message_at=$2, waiting_since=$2 where id=$1", [c.id, now()]);
+  chaseAt = Math.min(chaseAt, clock.now() + shortestWait() * 60_000);
   return text;
 }
 
@@ -256,6 +260,7 @@ export async function applyOutcome(id: string, a: Action) {
   } else if (a.kind === "prepaid") {
     await one("update conversations set outcome='prepaid' where id=$1", [id]);
   } else if (a.kind === "rto") {
+    await one("update conversations set scheduled_date=null, scheduled_slot=null where id=$1", [id]);
     await setStatus(id, "rto", "rto");
   }
 }
@@ -273,22 +278,24 @@ export async function retryWrites() {
       if (result.status === "pending") return; // the customer already knows it is delayed
       if (result.status === "failed" && row.kind === "opt_out") await optOutFailed(c.id, result.message);
       else if (row.requested_by === "ops") {
-        if (result.status === "done") await deskWrote(c, row.payload);
+        if (result.status === "done") await deskWrote(c, row.payload, result.shipment?.payment_link ?? "");
         else await one("update conversations set attention_reason=$2 where id=$1", [c.id, `TMS write failed: ${result.message}`]);
       } else if (row.kind !== "opt_out") {
         await finish(c, c.state, row.payload, c.lang, result);
       }
     })));
+  await planRetries();
 }
 
 /** After a desk write reached the TMS: update the chat, and tell the customer about a booking or a return. */
-export async function deskWrote(c: Row, a: Action) {
+export async function deskWrote(c: Row, a: Action, link = "") {
   await applyOutcome(c.id, a);
   const s: State = { ...c.state, pending: null };
-  const text = afterWrite(s, a, facts(c), c.lang, "");
+  const full = afterWrite(s, a, facts(c), c.lang, link);
+  const text = a.kind === "address" ? say("done_address", c.lang) : a.kind === "prepaid" ? say("done_prepaid", c.lang, { link }) : full;
   if (a.kind === "address" || a.kind === "prepaid") s.asking = null; // the desk is talking, so the agent asks nothing
   await one("update conversations set attention_reason=null, state=$2 where id=$1", [c.id, JSON.stringify(s)]);
-  if (c.opened_at && (a.kind === "reattempt" || a.kind === "rto")) await send(c, "agent", text);
+  if (c.opened_at) await send(c, "agent", text);
 }
 
 // ---- Changes made in the TMS by others -----------------------------------------------------------
@@ -302,7 +309,7 @@ export function shipmentFor(c: Row): Shipment | null {
   if (!hit || Date.now() - hit.at > FRESH_MS) {
     if (seenShipments.size > 500) seenShipments.clear();
     seenShipments.set(c.id, { at: Date.now(), s: hit?.s ?? null });
-    inOrder(c.id, () => syncShipment(c.id, "background")).catch((e) => console.error("shipment not read:", e.message));
+    inOrder(c.id, () => syncShipment(c.id, "chat")).catch((e) => console.error("shipment not read:", e.message));
   }
   return hit?.s ?? null;
 }
@@ -360,6 +367,15 @@ async function stillWaiting(c: Row): Promise<boolean> {
   return false;
 }
 
+/** When the next reminder or handover may be due (ms). In memory, for the same reason as the retries. */
+let chaseAt = 0;
+export const chaseDue = () => clock.now() >= chaseAt;
+async function planChase() {
+  chaseAt = Infinity;
+  const r = await one("select min(waiting_since) as at from conversations where status='open' and controlled_by='agent'");
+  if (r?.at) chaseAt = Math.min(chaseAt, Math.max(+new Date(r.at) + shortestWait() * 60_000, clock.now() + 60_000));
+}
+
 /** One reminder, then the desk. */
 export async function chaseSilent() {
   const ago = (min: number) => new Date(clock.now() - min * 60_000);
@@ -381,4 +397,5 @@ export async function chaseSilent() {
       }
     }).catch((e) => console.error("reminder check failed:", e.message)); // the next round tries again
   }
+  await planChase();
 }

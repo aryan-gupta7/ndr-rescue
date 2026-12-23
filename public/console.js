@@ -17,6 +17,17 @@ const WRITES = { ...OUTCOMES, address: 'Address corrected' };
 const WRITE_STATUS = { pending: 'Pending', done: 'Done', failed: 'Failed', unknown: 'No clear answer', cancelled: 'Cancelled' };
 const SOURCES = { tms_record: 'Courier system record', agent: 'Agent', tms: 'Courier system', ops: 'Desk', system: 'System' };
 
+// Timeline entries in plain words. Anything not listed shows its own name with spaces.
+const EVENTS = {
+  ndr_received: 'Failed delivery received', chat_opened: 'Chat started', message_read: 'Customer message read', reminder_sent: 'Reminder sent',
+  handed_to_desk: 'Handed to the desk', taken_back: 'Agent carried on', desk_took_over: 'Desk took over', given_back_to_agent: 'Given back to the agent',
+  desk_action: 'Desk asked for a change', closed_by_desk: 'Closed by the desk', closed_politely: 'Closed politely', opted_out: 'Customer opted out',
+  message_blocked: 'Message not sent', changed_outside: 'Changed outside this app', language_changed: 'Language changed',
+};
+const eventName = (e) => EVENTS[e] ?? (e.charAt(0).toUpperCase() + e.slice(1)).replaceAll('_', ' ');
+const SLOT_ENDS = { morning: 12, afternoon: 16, evening: 20 }; // same hours as src/clock.ts
+const istHour = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
+
 const rupees = (n) => `Rs ${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const orDash = (value, format = String) => (value === null || value === undefined ? '-' : format(value));
 
@@ -25,6 +36,7 @@ const orDash = (value, format = String) => (value === null || value === undefine
 let detail = null; // last loaded detail
 let detailVersion = 0; // goes up on every action or new selection, so a slow poll cannot undo it
 let loggedIn = false;
+let pendingWrite = null; // a desk action the courier system has not confirmed yet
 
 const params = () => new URLSearchParams(location.search);
 const selectedId = () => params().get('id');
@@ -116,7 +128,7 @@ function renderMetrics(m) {
     // label, value, small print, bad
     ['Rescued', m.rescued, `of ${m.contacted} contacted`],
     ['Rescue rate', orDash(m.rescue_rate_pct, percent)],
-    ['Cost per rescue', orDash(m.cost_per_rescue_inr, rupees), `limit Rs ${COST_LIMIT_INR}`, m.cost_per_rescue_inr > COST_LIMIT_INR],
+    ['Cost per rescue', orDash(m.cost_per_rescue_inr, rupees), m.ai_on ? `AI only, limit Rs ${COST_LIMIT_INR}` : 'no AI model connected', m.cost_per_rescue_inr > COST_LIMIT_INR],
     ['Contacted within 30 min', orDash(m.contacted_within_30m_pct, percent)],
     ['Needs attention', m.needs_attention, '', m.needs_attention > 0],
     ['Median time to resolve', orDash(m.median_resolve_min, minutes)],
@@ -196,6 +208,12 @@ function renderList({ data, page, total, counts }, pages) {
   $('next').onclick = () => setFilter({ page: String(page + 1) });
 }
 
+function waited(since) {
+  if (!since) return '';
+  const min = Math.floor((Date.now() - new Date(since)) / 60000);
+  return min < 1 ? '' : ` · last message ${min < 60 ? `${min} min` : min < 2880 ? `${Math.floor(min / 60)} h` : `${Math.floor(min / 1440)} days`} ago`;
+}
+
 function rowNode(row, id) {
   return el('a', {
     className: `row ${row.needs_attention ? 'attention' : ''}`,
@@ -207,7 +225,7 @@ function rowNode(row, id) {
     el('strong', {}, row.awb),
     el('span', { className: `status ${row.status}` }, STATUSES[row.status] ?? row.status),
     el('span', { className: 'row-time' }, istDateTime(row.last_message_at ?? row.attempted_at))),
-  row.needs_attention && el('span', { className: 'row-attention' }, `Needs attention${row.attention_reason ? `: ${row.attention_reason}` : ''}`),
+  row.needs_attention && el('span', { className: 'row-attention' }, `Needs attention${row.attention_reason ? `: ${row.attention_reason}` : ''}${waited(row.last_message_at)}`),
   el('span', { className: 'row-meta' }, [row.brand, REASONS[row.reason_code] ?? row.reason_code, LANGS[row.lang] ?? row.lang, row.customer_name_masked].filter(Boolean).join(' · ')),
   row.last_message && el('span', { className: 'row-last', dir: 'auto' }, row.last_message));
 }
@@ -228,6 +246,7 @@ function showSelection() {
   const id = selectedId();
   detailVersion++;
   detail = null;
+  pendingWrite = null;
   $('workspace').classList.toggle('has-selection', Boolean(id));
   $('detail').hidden = true;
   $('detail-empty').hidden = false;
@@ -244,6 +263,12 @@ function showSelection() {
 
 function renderDetail(d) {
   const firstShow = !detail;
+  // A write we told the desk was not confirmed has now been settled.
+  const waiting = pendingWrite && d.writes.find((w) => w.id === pendingWrite.id);
+  if (waiting && waiting.status !== 'pending') {
+    waiting.status === 'done' ? showNote($('action-note'), ACTION_DONE[waiting.kind], 'ok') : showNote($('action-note'), `Not done: ${waiting.last_error ?? 'the courier system refused it'}`);
+    pendingWrite = null;
+  }
   detail = d;
   const deskHasChat = d.controlled_by === 'ops';
   const optedOut = d.status === 'opted_out';
@@ -271,10 +296,10 @@ function renderDetail(d) {
     : 'The agent is handling this chat. Take over to send a message.';
 
   const facts = {
-    Customer: [d.customer_name_masked, d.phone_masked].filter(Boolean).join(', '),
+    Customer: [d.customer_name_masked, d.phone ?? d.phone_masked].filter(Boolean).join(', '),
     Item: d.item,
     'Cash to collect': orDash(d.cod_amount, rupees),
-    Address: [d.address_masked, d.city].filter(Boolean).join(', '),
+    Address: d.address_masked,
     Language: LANGS[d.lang] ?? d.lang,
     'Failed attempt': `No. ${d.attempt_no}, ${istDateTime(d.attempted_at)}`,
     'Courier remark': d.courier_remark,
@@ -294,7 +319,7 @@ function renderDetail(d) {
     el('div', { className: 'muted' }, istDateTime(w.done_at ?? w.created_at)))) : [el('li', { className: 'muted' }, 'Nothing sent to the courier system yet.')]));
 
   renderIfChanged($('timeline'), d.timeline, () => (d.timeline.length ? d.timeline.map((t) => el('li', { className: t.ok === false ? 'bad' : '' },
-    el('div', {}, el('strong', {}, plain(t.event)), t.ok === false && el('span', { className: 'error-text' }, ' Failed')),
+    el('div', {}, el('strong', {}, eventName(t.event)), t.ok === false && el('span', { className: 'error-text' }, ' Failed')),
     t.detail && el('div', {}, plain(t.detail)),
     el('div', { className: 'muted' }, `${istDateTime(t.at)} · ${SOURCES[t.source] ?? t.source}`))) : [el('li', { className: 'muted' }, 'Nothing has happened yet.')]));
 
@@ -323,11 +348,20 @@ function renderDates() {
     const day = utcDay(istDay());
     day.setUTCDate(day.getUTCDate() + ahead);
     return day;
-  }).filter((day) => day.getUTCDay() !== 0).map((day) => day.toISOString().slice(0, 10));
+  }).filter((day, ahead) => day.getUTCDay() !== 0 && (ahead > 0 || istHour() < SLOT_ENDS.evening)).map((day) => day.toISOString().slice(0, 10));
   const chosen = $('dates').value;
   renderIfChanged($('dates'), days, () => days.map((day) => el('option', { value: day }, dayLabel(day))));
   if (days.includes(chosen)) $('dates').value = chosen;
+  showSlots();
 }
+
+// Slots that are over today cannot be picked.
+function showSlots() {
+  const today = $('dates').value === istDay();
+  for (const option of $('slots').options) option.disabled = today && istHour() >= SLOT_ENDS[option.value];
+  if ($('slots').selectedOptions[0]?.disabled) $('slots').value = [...$('slots').options].find((o) => !o.disabled)?.value ?? '';
+}
+$('dates').addEventListener('change', showSlots);
 
 // --- Things the desk can do ---
 
@@ -341,7 +375,12 @@ async function act(button, path, body, note, doneText) {
     try {
       const done = await withLogin(() => postWithOverride(`/api/console/conversations/${encodeURIComponent(id)}/${path}`, body));
       if (!done || !stillHere()) return false;
-      showNote(note, doneText, 'ok');
+      // The server may still be trying. Never say "booked" before the courier system does.
+      const last = path === 'action' ? done.writes?.at(-1) : null;
+      if (last?.status === 'pending') {
+        pendingWrite = { id: last.id };
+        showNote(note, 'Not confirmed yet. The courier system is not answering, so we keep trying. This note will change when it does.', 'warn');
+      } else showNote(note, doneText, 'ok');
       return true;
     } catch (err) {
       if (stillHere()) showNote(note, err.message);
@@ -357,20 +396,23 @@ async function act(button, path, body, note, doneText) {
 async function postWithOverride(path, body) {
   const options = { method: 'POST', timeoutMs: 60000 };
   try {
-    await api(path, { ...options, body });
-    return true;
+    return await api(path, { ...options, body });
   } catch (err) {
     if (err.code !== 'ALREADY_SCHEDULED') throw err;
     const booked = detail?.scheduled ? ` for ${scheduleText(detail.scheduled)}` : '';
-    const goAhead = await confirmDialog({
+    const goAhead = await confirmDialog(body.kind !== 'reattempt' ? {
+      title: detail?.scheduled ? 'A delivery is already booked' : 'An update is still being sent',
+      text: `${err.message}. If you go ahead, your change is sent on top of it.`,
+      no: 'Keep it as it is',
+      yes: 'Go ahead anyway',
+    } : {
       title: 'A delivery is already booked',
       text: `This shipment already has a new delivery booked${booked}. The courier system does not cancel it. If you go ahead, the courier may get this shipment twice.`,
       no: 'Keep the current booking',
       yes: 'Go ahead anyway',
     });
     if (!goAhead) return false;
-    await api(path, { ...options, body: { ...body, override: true } });
-    return true;
+    return await api(path, { ...options, body: { ...body, override: true } });
   }
 }
 

@@ -2,13 +2,14 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { cityFor } from "../agent/decide.ts";
 import { maskAddress, maskChat, maskName, maskPhone, maskText } from "../agent/mask.ts";
+import { readByRules } from "../agent/rules.ts";
 import type { Action } from "../agent/types.ts";
 import { brandFor } from "../brands.ts";
 import { dateProblem, SLOTS, type Slot } from "../clock.ts";
 import { config } from "../config.ts";
 import { all, one, type Row } from "../db.ts";
 import { logEvent } from "../events.ts";
-import { metrics } from "../metrics.ts";
+import { ATTENTION, metrics } from "../metrics.ts";
 import { deskWrote, giveBack, hasOptedOut, inOrder, openConversation, send, shipmentFor } from "../orchestrator.ts";
 import { tmsFor } from "../tenants.ts";
 import { cancelPending, requestWrite } from "../writeback.ts";
@@ -28,17 +29,20 @@ function loggedIn(req: FastifyRequest) {
 }
 const fails = new Map<string, { n: number; until: number }>();
 
+// One definition for the flag, the sort order and the metric.
 const needsAttention = (c: Row) => c.status === "needs_ops" || !!c.attention_reason;
 const row = (c: Row) => ({
   id: c.id, awb: c.awb, brand: c.brand, reason_code: c.reason_code, attempt_no: c.attempt_no, cod_amount: c.cod_amount, lang: c.lang, status: c.status, outcome: c.outcome,
   customer_name_masked: maskName(c.customer_name), phone_masked: maskPhone(c.phone), attempted_at: c.attempted_at, opened_at: c.opened_at, last_message_at: c.last_message_at,
-  last_message: c.last_message ? hideFor(c)(c.last_message).slice(0, 140) : null, controlled_by: c.controlled_by, needs_attention: needsAttention(c), attention_reason: c.attention_reason,
+  last_message: c.last_message ? hideFor(c, [], [{ sender: c.last_sender, text: c.last_message }])(c.last_message).slice(0, 140) : null, controlled_by: c.controlled_by, needs_attention: needsAttention(c), attention_reason: c.attention_reason,
 });
 
 /** Everything we know of this customer's address, to hide it in chat text. The desk sees it once it takes over, and that is logged. */
-function hideFor(c: Row, writes: Row[] = []): (t: string) => string {
+function hideFor(c: Row, writes: Row[] = [], messages: Row[] = []): (t: string) => string {
   if (c.controlled_by === "ops") return maskText;
-  const s = c.state ?? {}, parts = [c, s.draft, s.pending, ...writes.map((w) => w.payload)].flatMap((x: any) => [x?.line1, x?.landmark]).filter(Boolean);
+  // Also addresses given earlier and then corrected.
+  const said = messages.filter((m) => m.sender === "customer").flatMap((m) => [readByRules(m.text), readByRules(m.text, "line1")]);
+  const s = c.state ?? {}, parts = [c, s.draft, s.pending, ...said, ...writes.map((w) => w.payload)].flatMap((x: any) => [x?.line1, x?.landmark]).filter(Boolean);
   return (t) => maskChat(t, parts);
 }
 
@@ -57,13 +61,14 @@ async function detail(id: string) {
     all("select * from events where conversation_id=$1 order by id", [id]),
     all("select * from writes where conversation_id=$1 order by id", [id]),
   ]);
-  const hide = hideFor(c, writes);
+  const hide = hideFor(c, writes, messages);
   // What the TMS itself has on record, so changes made by others show up next to ours.
   const onRecord = (shipmentFor(c)?.timeline ?? []).map((t) => ({ at: t.at, source: "tms_record", event: t.event.toLowerCase(), detail: hide(t.detail ?? ""), ok: null }));
   const timeline = [...events.map((e) => ({ at: e.at, source: e.source, event: e.event, detail: e.detail, ok: e.ok })), ...onRecord].sort((x, y) => +new Date(x.at) - +new Date(y.at));
   return {
-    ...row({ ...c, last_message: messages.at(-1)?.text }),
-    address_masked: maskAddress(c.line1, c.city, c.pincode), item: c.item, courier_remark: c.courier_remark, city: c.city, chat_url: config.demoMode ? `/c/${c.token}` : null, // it opens the chat as the customer, so demo only
+    ...row({ ...c, last_message: messages.at(-1)?.text, last_sender: messages.at(-1)?.sender }),
+    address_masked: c.controlled_by === "ops" ? [c.line1, c.landmark, c.city, c.pincode].filter(Boolean).join(", ") : maskAddress(c.line1, c.city, c.pincode),
+    phone: c.controlled_by === "ops" ? c.phone : null, item: c.item, courier_remark: c.courier_remark, city: c.city, chat_url: config.demoMode ? `/c/${c.token}` : null, // it opens the chat as the customer, so demo only
    
     messages: messages.map((m) => ({ id: Number(m.id), from: m.sender, text: hide(m.text), at: m.at })),
     timeline,
@@ -76,6 +81,7 @@ function parseAction(b: any, c: Row): Action {
   const text = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
   if (b?.kind === "reattempt") {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date ?? "") || !SLOTS.includes(b.slot as Slot)) throw bad(400, "BAD_REQUEST", "Pick a date and a slot");
+    if (dateProblem(b.date, b.slot) === "slot_over") throw bad(400, "SLOT_OVER", "That slot is already over today");
     if (dateProblem(b.date, b.slot)) throw bad(400, "BAD_DATE", "Pick a slot from now to 3 days ahead, not a Sunday");
     return { kind: "reattempt", date: b.date, slot: b.slot };
   }
@@ -117,7 +123,7 @@ export function consoleRoutes(app: FastifyInstance) {
     desk.get("/api/console/metrics", metrics);
 
     desk.get<{ Querystring: Record<string, string> }>(base, async (req) => {
-      const q = req.query, params: unknown[] = [], where: string[] = [];
+      const q = Object.fromEntries(Object.entries(req.query).map(([k, v]) => [k, String(v).replaceAll("\0", "").slice(0, 100)])), params: unknown[] = [], where: string[] = [];
       const add = (sql: string, v: unknown) => where.push(sql.replace("?", `$${params.push(v)}`));
       if (q.reason) add("reason_code = ?", q.reason);
       if (q.brand) add("brand = ?", q.brand);
@@ -128,10 +134,11 @@ export function consoleRoutes(app: FastifyInstance) {
       const counts = Object.fromEntries((await all(`select status, count(*) as n from conversations ${cond()} group by 1`, params)).map((r) => [r.status, Number(r.n)]));
       if (q.status) add("status = ?", q.status);
       const total = q.status ? (counts[q.status] ?? 0) : Object.values<number>(counts).reduce((a, b) => a + b, 0);
-      const per_page = 50, page = Math.max(1, Math.trunc(Number(q.page)) || 1);
+      const per_page = 50, page = Math.min(1e6, Math.max(1, Math.trunc(Number(q.page)) || 1));
       const data = await all(
-        `select c.*, (select text from messages m where m.conversation_id=c.id order by m.id desc limit 1) as last_message
-         from conversations c ${cond()} order by (status='needs_ops') desc, coalesce(last_message_at, attempted_at) desc, id limit ${per_page} offset ${(page - 1) * per_page}`, params);
+        `select c.*, (select text from messages m where m.conversation_id=c.id order by m.id desc limit 1) as last_message,
+           (select sender from messages m where m.conversation_id=c.id order by m.id desc limit 1) as last_sender
+         from conversations c ${cond()} order by ${ATTENTION} desc, case when ${ATTENTION} then coalesce(last_message_at, attempted_at) end, coalesce(last_message_at, attempted_at) desc, id limit ${per_page} offset ${(page - 1) * per_page}`, params);
       return { data: data.map(row), page, per_page, total, counts };
     });
 
@@ -169,14 +176,15 @@ export function consoleRoutes(app: FastifyInstance) {
     });
     act("action", async (c, b) => {
       const a = parseAction(b, c);
+      if (a.kind === "reattempt" && c.scheduled_date === a.date && c.scheduled_slot === a.slot) throw bad(409, "SAME_SLOT", "This delivery is already booked for exactly that slot");
       if (a.kind === "reattempt" && c.scheduled_date && b.override !== true) throw bad(409, "ALREADY_SCHEDULED", `Already booked for ${c.scheduled_date} ${c.scheduled_slot}`);
       const waiting = await one("select payload from writes where conversation_id=$1 and status='pending' and kind<>'opt_out'", [c.id]);
       if (waiting && b.override !== true) throw bad(409, "ALREADY_SCHEDULED", "An earlier update is still being sent to the TMS. Continue to cancel it and send yours.");
       if (waiting) await cancelPending(c.id, "Replaced by the desk");
-      await logEvent(c.id, "ops", "desk_action", `${a.kind}${b.override === true ? ", second booking confirmed by the desk" : ""}`);
+      await logEvent(c.id, "ops", "desk_action", `${a.kind}${b.override !== true ? "" : a.kind === "reattempt" ? ", second booking confirmed by the desk" : ", confirmed over an existing booking"}`);
       const r = await requestWrite(c, a, "ops", await tmsFor(c.tenant_id), { override: b.override === true });
       if (r.status === "failed") throw bad(409, r.code, r.message);
-      if (r.status === "done") await deskWrote(c, a);
+      if (r.status === "done") await deskWrote(c, a, r.shipment?.payment_link ?? "");
     });
     act("resolve", async (c, b) => {
       if (!["needs_ops", "with_ops", "open"].includes(c.status)) throw bad(409, "NOT_OPEN", "This chat is already finished");

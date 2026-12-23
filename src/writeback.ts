@@ -31,6 +31,16 @@ export const describe = (a: Action) => {
   return "";
 };
 
+/** When the retry worker next has something to do (ms). Kept in memory so an idle service leaves the database asleep. 0 = look once at start-up. */
+let retryAt = 0;
+export const retriesDue = () => Date.now() >= retryAt;
+const retryBy = (ms: number) => (retryAt = Math.min(retryAt, ms));
+export async function planRetries() {
+  retryAt = Infinity; // a write that starts during the query below lowers it again
+  const r = await one("select min(next_try_at) as at from writes where status='pending'");
+  if (r?.at) retryBy(Math.max(+new Date(r.at), Date.now() + 5000));
+}
+
 /** Records the write in the outbox, then tries to send it. */
 export async function requestWrite(conv: Row, action: Action, by: "agent" | "ops", tms: TmsClient, o: { override?: boolean; onSaved?: () => Promise<unknown> } = {}): Promise<WriteResult> {
   // The key names the shipment, the NDR and which request this is. It is saved before the first
@@ -43,6 +53,7 @@ export async function requestWrite(conv: Row, action: Action, by: "agent" | "ops
     [conv.id, conv.tenant_id, conv.awb, conv.ndr_id, action.kind, JSON.stringify(action), `${conv.awb}:${conv.ndr_id}:${action.kind}:${n}`, by, o.override ?? false],
   );
   if (!row) return { status: "failed", code: "ALREADY_SCHEDULED", message: "A re-attempt is already booked for this NDR" };
+  retryBy(Date.now() + 60_000); // in case this process fails before it has an answer
   await o.onSaved?.(); // the yes is now safe in the outbox
   return sendWrite(row, tms, "chat");
 }
@@ -91,6 +102,7 @@ export async function sendWrite(row: Row, tms: TmsClient, priority: Priority): P
     if (row.attempts + 1 >= MAX_TRIES && row.kind !== "opt_out") return fail("GAVE_UP", `No clear answer after ${MAX_TRIES} rounds (${e.message})`, "unknown");
     const waitSec = Math.min(5 * 2 ** Math.min(row.attempts, 10), 900);
     await one("update writes set attempts=attempts+1, last_error=$2, next_try_at=now() + make_interval(secs => $3) where id=$1", [row.id, `${e.code}: ${e.message}`, waitSec]);
+    retryBy(Date.now() + waitSec * 1000);
     await logEvent(row.conversation_id, "tms", `${row.kind}_retrying`, e.message, null);
     return { status: "pending" };
   }
