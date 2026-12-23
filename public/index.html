@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dellivery NDR Rescue</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/index.js"></script>
+</head>
+<body class="landing">
+  <main>
+    <h1>Dellivery NDR Rescue</h1>
+    <p>When a cash-on-delivery parcel cannot be delivered, an agent chats with the customer in their language, agrees a fix, and updates the courier system. The operations desk sees every chat and can take over at any time.</p>
+    <p><a href="/console">Open the operations console</a></p>
+
+    <form id="demo-form" class="card stack" hidden>
+      <h2>Try it as a customer</h2>
+      <p class="muted">This creates a failed test delivery and opens its chat in a new tab.</p>
+      <label>Why the delivery failed <select name="reason_code" id="reason"></select></label>
+      <label>Customer's language <select name="language" id="language"></select></label>
+      <label>Customer's name <input name="customer_name" required maxlength="60" value="Test Customer" autocomplete="off"></label>
+      <button class="primary" id="create">Create test delivery</button>
+      <p id="demo-note" role="status" hidden></p>
+    </form>
+    <p id="page-note" role="alert" hidden></p>
+  </main>
+</body>
+</html>

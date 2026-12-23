@@ -28,7 +28,7 @@ export function inOrder<T>(id: string, job: () => Promise<T>): Promise<T> {
 
 /** STOP covers every shipment to the same phone. Sandbox-made NDRs all share one phone, so for those it covers one shipment. */
 function customerKey(n: Ndr): string {
-  const who = n.ndr_id.startsWith("NDRSB") ? `${n.customer.phone}:${n.awb}` : n.customer.phone;
+  const who = /^NDRS[0-9A-F]{8}$/.test(n.ndr_id) ? `${n.customer.phone}:${n.awb}` : n.customer.phone;
   return createHash("sha256").update(who).digest("hex").slice(0, 24);
 }
 
@@ -64,13 +64,13 @@ export const hasOptedOut = async (c: Row) => !!(await one("select 1 from opt_out
  * The only way a message reaches a customer. The opt-out check lives here so that no caller can skip it.
  * `final` is used once: to confirm the opt-out itself.
  */
-export async function send(c: Row, sender: "agent" | "ops", text: string, final = false): Promise<string | null> {
+export async function send(c: Row, sender: "agent" | "ops", text: string, final = false, clientId: string | null = null): Promise<string | null> {
   if (!text) return null;
   if (!final && (await hasOptedOut(c))) {
     await logEvent(c.id, "system", "message_blocked", "Customer has opted out", false);
     return null;
   }
-  await one("insert into messages (conversation_id, sender, text, at) values ($1,$2,$3,$4)", [c.id, sender, text, now()]);
+  await one("insert into messages (conversation_id, sender, text, at, client_id) values ($1,$2,$3,$4,$5) on conflict do nothing", [c.id, sender, text, now(), clientId]);
   await one("update conversations set last_message_at=$2, waiting_since=$2 where id=$1", [c.id, now()]);
   return text;
 }
@@ -102,12 +102,14 @@ export async function toOps(id: string, why: string) {
 // ---- Handling a customer message ----------------------------------------------------------------
 
 /** Saves the message, acts on it (including the TMS write), and returns what we replied. */
-export const handleMessage = (id: string, text: string) => inOrder(id, () => handle(id, text));
+export const handleMessage = (id: string, text: string, clientId: string | null = null) => inOrder(id, () => handle(id, text, clientId));
 
-async function handle(id: string, text: string): Promise<string[]> {
+async function handle(id: string, text: string, clientId: string | null): Promise<string[]> {
   let c = await load(id);
   const last = await one("select text from messages where conversation_id=$1 and sender='agent' order by id desc limit 1", [id]);
-  await one("insert into messages (conversation_id, sender, text, at) values ($1,'customer',$2,$3)", [id, text, now()]);
+  // Browsers can re-send a POST by themselves when the connection drops. The same client id counts once.
+  const saved = await one("insert into messages (conversation_id, sender, text, at, client_id) values ($1,'customer',$2,$3,$4) on conflict do nothing returning id", [id, text, now(), clientId]);
+  if (!saved) return [];
   await one("update conversations set last_message_at=$2, first_reply_at=coalesce(first_reply_at,$2), waiting_since=null where id=$1", [id, now()]);
   if (await hasOptedOut(c)) return [];
 

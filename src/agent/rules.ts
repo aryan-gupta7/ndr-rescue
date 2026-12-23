@@ -120,7 +120,7 @@ export const stripPhones = (s: string) => toAsciiDigits(s).replace(PHONE_TALK, "
 
 // "kal" is both yesterday and tomorrow. With a past-tense verb close behind, it is yesterday.
 const PAST_KAL = /(?<!\p{L})(?:kal|कल)(?!\p{L})[^.,!?।]{0,40}?(?<!\p{L})(?:tha|thi|the|aaya|gaya|था|थी|थे|आया|गया)(?!\p{L})/giu;
-const NOT_THIS = "\\s+(?:nahi|nahin|nhi|mat|vendam|vendaam|venam|illa|illai|नहीं|नही|मत|வேண்டாம்|இல்ல\\p{M}?)";
+const NOT_THIS = "\\s+(?:(?:ko|mein|me|la|को|में)\\s+)?(?:nahi|nahin|nhi|mat|vendam|vendaam|venam|illa|illai|नहीं|नही|मत|வேண்டாம்|இல்ல\\p{M}?)";
 
 function readDay(text: string): number | null {
   const t = text.replace(PAST_KAL, " ");
@@ -173,7 +173,7 @@ export function readPincode(text: string, asked = false): string | null {
 }
 
 // Talk in front of the address: "address thappu", "shd be", "सही पता है", "pata:".
-const FILLER = /^(?:sorry|arre|oops|actually|yes|no|nahi|haan|aama|ok|so|please|pls|and|its|it's|it is|is|my|the|new|old|correct|right|full|sahi|naya|mera|meri|should|shd|shld|be|to|address|adress|addr|pata|mugavari|house no is|number is|thappu|tappu|galat|wrong|hai|enna|en|पता|सही|नया|मेरा|है|गलत|ग़लत|नहीं|हाँ|माफ|माफ़|कीजिए|बदलना|முகவரி|தவறு|தப்பு|மாத்தணும்|மாற்றணும்|மாற்ற|வேண்டும்|புதிய|என்|மன்னிக்கவும்|இல்ல|இல்லை|ஆமா)(?=[\s,:;.\-–]|$)[\s,:;.\-–]*/iu;
+const FILLER = /^(?:sorry|arre|oops|actually|yes|no(?=[\s,]+[^\s\d])|nahi|haan|aama|ok|so|please|pls|and|its|it's|it is|is|my|the|new|old|correct|right|full|sahi|naya|mera|meri|should|shd|shld|be|to|address|adress|addr|pata|mugavari|house no is|number is|thappu|tappu|galat|wrong|hai|enna|en|पता|सही|नया|मेरा|है|गलत|ग़लत|नहीं|हाँ|माफ|माफ़|कीजिए|बदलना|முகவரி|தவறு|தப்பு|மாத்தணும்|மாற்றணும்|மாற்ற|வேண்டும்|புதிய|என்|மன்னிக்கவும்|இல்ல|இல்லை|ஆமா)(?=[\s,:;.\-–]|$)[\s,:;.\-–]*/iu;
 function dropFiller(p: string): string {
   let prev;
   do { prev = p; p = p.replace(FILLER, ""); } while (p !== prev);

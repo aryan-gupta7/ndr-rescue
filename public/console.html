@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Operations console - Dellivery NDR Rescue</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/console.js"></script>
+</head>
+<body class="console">
+  <p id="loading" class="empty" role="status">Loading...</p>
+
+  <main id="login" class="login" hidden>
+    <form id="login-form" class="card stack">
+      <h1>Operations console</h1>
+      <label>Password <input type="password" id="password" name="password" required autocomplete="current-password"></label>
+      <p id="demo-hint" class="muted" hidden></p>
+      <p id="login-note" role="alert" hidden></p>
+      <button class="primary" id="login-button">Log in</button>
+    </form>
+  </main>
+
+  <div id="app" class="app" hidden>
+    <header class="bar">
+      <h1>NDR Rescue</h1>
+      <p id="ingest" class="muted"></p>
+      <button id="logout">Log out</button>
+    </header>
+    <p id="connection" role="status" hidden></p>
+
+    <section class="metrics-section" aria-label="Metrics">
+      <dl id="metrics" class="metrics"></dl>
+      <details class="breakdown">
+        <summary>Breakdown by reason, brand and language</summary>
+        <div id="breakdown" class="tables"></div>
+      </details>
+    </section>
+
+    <main id="workspace" class="workspace">
+      <section class="list-pane" aria-label="Shipments">
+        <form id="filters" class="filters">
+          <div id="statuses" class="statuses" role="group" aria-label="Status"></div>
+          <label>Reason <select name="reason"></select></label>
+          <label>Brand <select name="brand"></select></label>
+          <label>Language <select name="lang"></select></label>
+          <label>AWB <input type="search" name="q" autocomplete="off" placeholder="Search AWB"></label>
+        </form>
+        <div id="list" class="list"></div>
+        <nav class="pager" aria-label="Pages">
+          <button id="prev">Previous</button>
+          <span id="page-info" role="status"></span>
+          <button id="next">Next</button>
+        </nav>
+      </section>
+
+      <section id="detail-pane" class="detail-pane" aria-label="Selected shipment" tabindex="-1">
+        <p id="detail-empty" class="empty">Select a shipment to see its chat and history.</p>
+        <article id="detail" hidden>
+          <header class="detail-head">
+            <button id="back" class="back">Back to list</button>
+            <div class="grow">
+              <h2 id="d-title"></h2>
+              <p id="d-sub" class="muted"></p>
+            </div>
+            <div class="buttons">
+              <button id="open-chat" class="primary">Start chat</button>
+              <button id="takeover" class="primary">Take over chat</button>
+              <button id="release">Give back to agent</button>
+            </div>
+          </header>
+          <p id="d-attention" class="note warn" hidden></p>
+          <p id="d-note" role="alert" hidden></p>
+
+          <div class="detail-body">
+            <section class="chat-col" aria-label="Chat">
+              <div id="d-messages" class="messages" role="log" aria-label="Messages" tabindex="0"></div>
+              <p id="d-no-messages" class="empty" hidden>No messages yet.</p>
+              <p id="d-control" class="muted control"></p>
+              <form id="message-form" class="composer" hidden>
+                <label for="message" class="sr-only">Message to customer</label>
+                <textarea id="message" rows="2" maxlength="1000" required placeholder="Message to customer"></textarea>
+                <button class="primary" id="message-send">Send</button>
+              </form>
+            </section>
+
+            <div class="side-col">
+              <section>
+                <h3>Shipment</h3>
+                <dl id="facts" class="facts"></dl>
+              </section>
+
+              <section id="actions">
+                <h3>Actions</h3>
+                <p id="action-note" role="status" hidden></p>
+                <details>
+                  <summary>Reschedule delivery</summary>
+                  <form data-kind="reattempt" class="stack">
+                    <label>Date <select name="date" id="dates" required></select></label>
+                    <label>Slot <select name="slot" required>
+                      <option value="morning">Morning</option>
+                      <option value="afternoon">Afternoon</option>
+                      <option value="evening">Evening</option>
+                    </select></label>
+                    <button class="primary">Book delivery</button>
+                  </form>
+                </details>
+                <details>
+                  <summary>Correct the address</summary>
+                  <form data-kind="address" class="stack">
+                    <label>Address <input name="line1" required maxlength="200" autocomplete="off"></label>
+                    <label>Landmark <input name="landmark" maxlength="120" autocomplete="off"></label>
+                    <label>Pincode <input name="pincode" required inputmode="numeric" pattern="[1-9][0-9]{5}" maxlength="6" title="6 digits" autocomplete="off"></label>
+                    <button class="primary">Save address</button>
+                  </form>
+                </details>
+                <details>
+                  <summary>Change to prepaid</summary>
+                  <form data-kind="prepaid" class="stack">
+                    <p class="muted">Use this only once the customer has agreed to pay online.</p>
+                    <button class="primary">Change to prepaid</button>
+                  </form>
+                </details>
+                <details>
+                  <summary>Return to seller</summary>
+                  <form data-kind="rto" class="stack">
+                    <label>Reason <input name="reason" required maxlength="200" autocomplete="off"></label>
+                    <button class="danger">Return to seller</button>
+                  </form>
+                </details>
+                <details id="resolve">
+                  <summary>Mark as resolved</summary>
+                  <form id="resolve-form" class="stack">
+                    <label>Note <textarea name="note" rows="2" required maxlength="500"></textarea></label>
+                    <button class="primary">Mark as resolved</button>
+                  </form>
+                </details>
+              </section>
+
+              <section>
+                <h3>Courier system updates</h3>
+                <ul id="writes" class="log"></ul>
+              </section>
+              <section>
+                <h3>Timeline</h3>
+                <ol id="timeline" class="log"></ol>
+              </section>
+            </div>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <form method="dialog" class="stack">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="buttons">
+        <button id="confirm-no" value="no" autofocus></button>
+        <button id="confirm-yes" value="yes" class="danger"></button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

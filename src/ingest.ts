@@ -1,0 +1,54 @@
+import { clock } from "./clock.ts";
+import { config } from "./config.ts";
+import { all, one } from "./db.ts";
+import { addNdr, inOrder, openConversation } from "./orchestrator.ts";
+import { registerTenant, tmsFor } from "./tenants.ts";
+
+export const ingestState = { last_poll_at: null as string | null, last_error: null as string | null, seen: 0 };
+export let liveTenant = "";
+export const setLiveTenant = async () => (liveTenant = config.tmsApiKey ? await registerTenant(config.tmsApiKey) : "");
+
+let polling = false;
+/** Reads the whole NDR feed. The webhook drops events, so this is the source of truth; seeing an NDR twice does nothing. */
+export async function poll() {
+  if (polling || !liveTenant) return;
+  polling = true;
+  try {
+    let seen = 0;
+    for await (const page of (await tmsFor(liveTenant)).listNdrs("open")) {
+      for (const n of page) await addNdr(liveTenant, n, "live");
+      seen += page.length;
+      ingestState.seen = Math.max(ingestState.seen, seen);
+      await openFresh(); // don't make customers wait for the last page
+    }
+    ingestState.seen = seen;
+    ingestState.last_poll_at = new Date().toISOString();
+    ingestState.last_error = null;
+  } catch (e) {
+    ingestState.last_error = (e as Error).message;
+    console.error("poll failed:", (e as Error).message);
+  } finally {
+    polling = false;
+  }
+}
+
+/** Starts chats for recent failures. Older ones stay as backlog for the desk to start. */
+async function openFresh() {
+  const since = new Date(clock.now() - config.autoOpenMaxAgeHours * 3600_000);
+  const fresh = await all("select id from conversations where tenant_id=$1 and status='backlog' and attempted_at > $2 order by attempted_at desc limit 500", [liveTenant, since]);
+  for (const { id } of fresh) await openIfBacklog(id);
+}
+
+const openIfBacklog = (id: string) =>
+  inOrder(id, async () => {
+    const c = await one("select status from conversations where id=$1", [id]);
+    if (c?.status === "backlog") await openConversation(id);
+  });
+
+/** The webhook only tells us where to look. We fetch the NDR ourselves instead of trusting the payload. */
+export async function ingestAwb(awb: string) {
+  const n = await (await tmsFor(liveTenant)).ndrByAwb(awb);
+  if (!n || n.status === "closed") return;
+  const { conv } = await addNdr(liveTenant, n, "live");
+  await openIfBacklog(conv.id);
+}

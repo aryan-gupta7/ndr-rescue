@@ -50,7 +50,9 @@ create table if not exists messages (
   conversation_id text not null references conversations(id),
   sender text not null,                -- agent | customer | ops | system
   text text not null,
-  at timestamptz not null default now()
+  client_id text,                      -- set by the browser, so a repeated POST counts once
+  at timestamptz not null default now(),
+  unique (conversation_id, client_id)
 );
 create index if not exists messages_conv on messages (conversation_id, id);
 

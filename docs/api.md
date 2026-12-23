@@ -5,7 +5,7 @@ All JSON. Errors: `{"error":{"code","message"}}` with a 4xx/5xx status. Times ar
 ## Customer chat (no login; the token is an unguessable link)
 - `GET /c/:token` the chat page
 - `GET /api/chat/:token` -> `{brand, awb_masked, item, lang, status, opted_out, messages:[{id, from:"agent"|"customer"|"ops"|"system", text, at}]}`
-- `POST /api/chat/:token/messages` `{text}` -> same shape as GET. `text` max 1000 chars.
+- `POST /api/chat/:token/messages` `{text}` -> same shape as GET. `text` max 1000 chars. Optional `client_id` (8-64 of `A-Za-z0-9_-`): a repeat with the same id is ignored. The desk message endpoint takes it too.
 
 `lang`: `en | hi | hinglish | ta`
 

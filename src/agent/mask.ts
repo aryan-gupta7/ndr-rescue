@@ -21,6 +21,13 @@ export const maskName = (n: string) => n.split(/\s+/).map((p, i) => (i === 0 ? p
 export const maskAwb = (a: string) => (a.length > 4 ? `••${a.slice(-4)}` : a);
 export const maskAddress = (line1: string, city: string, pincode: string) =>
   [line1 && "••••", city, pincode && `${pincode.slice(0, 3)}•••`].filter(Boolean).join(", ");
-/** Hides phones, pincodes and house numbers inside free text shown on the console. */
+/** Hides phone numbers inside free text shown on the console. */
 export const maskText = (t: string) =>
   t.replace(/(?<!\d)(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?!\d)/g, (m) => `••••••${m.slice(-4)}`);
+
+/** Also hides pincodes and the given address parts. Used until the desk takes over a chat. */
+export function maskChat(t: string, addressParts: string[]): string {
+  let out = maskText(t);
+  for (const part of addressParts.flatMap((p) => p.split(",")).map((p) => p.trim()).filter((p) => p.length > 2).sort((a, b) => b.length - a.length)) out = out.replaceAll(part, "••••");
+  return out.replace(/(?<!\d)(\d{3})[\s-]?\d{2,3}(?!\d)/g, "$1•••");
+}
