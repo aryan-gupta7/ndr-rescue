@@ -6,7 +6,7 @@ const w = (words: string) => `(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`
 const re = (latin: string, other = "") => new RegExp(w(latin) + (other && `|${other}`), "iu");
 
 const OPT_OUT = re(
-  "unsubscribe|opt ?out|(?:stop|don'?t|do not|never|quit|no more) (?:sending|send|messaging|message|msg|msging|texting|text|contacting|contact)(?: me)?|stop bhejna|(?:message|messages|msg|msgs|sms) (?:mat|na|band|bandh) \\w+|(?:msg|message|sms|messages) (?:bhejna )?(?:band|bandh|stop) (?:karo|kar do|kijiye|kardo)|(?:message|msg|sms) (?:anupp?a|pannaa?|panna) ?(?:vendam|venam|venaam|dh?eenga|theenga|dh?inga)",
+  "unsubscribe|opt ?out|(?:stop|don'?t|do not|never|quit|no more) (?:messaging|message|messages|msg|msgs|msging|texting|text|texts|sms)(?: me)?|(?:stop|don'?t|do not|never|quit) (?:sending|send|give|giving)(?: me)?(?: any| these| more| anymore| such| your)* (?:messages?|msgs?|texts?|sms)|(?:stop|don'?t|do not|never) contact(?:ing)? me|stop bhejna|(?:message|messages|msg|msgs|sms) (?:mat|na|band|bandh) \\w+|(?:msg|message|sms|messages) (?:bhejna )?(?:band|bandh|stop) (?:karo|kar do|kijiye|kardo)|(?:message|msg|sms) (?:anupp?a|pannaa?|panna) ?(?:vendam|venam|venaam|dh?eenga|theenga|dh?inga)",
   "(?:मैसेज|मेसेज|संदेश|एसएमएस)[^।.!?]{0,15}(?:मत|बंद|बन्द|ना भेज|न भेज)|(?:मैसेज|मेसेज|संदेश) (?:नहीं|नही) (?:चाहिए|भेज)|स्टॉप|(?:செய்தி|மெசேஜ்|மெசேஜ|குறுஞ்செய்தி)[^.!?]{0,20}(?:வேண்டாம்|அனுப்பாதீ|அனுப்பாதீர்கள்|அனுப்ப வேண்டாம்|அனுப்பாதே|நிறுத்து)",
 );
 const BARE_STOP = /^[\s"'*.!]*(?:stop|stop+|स्टॉप|நிறுத்து|நிறுத்துங்கள்)(?:\s+(?:please|pls|plz|now|all|messages?|msgs?))?[\s"'*.!]*$/iu;
@@ -29,6 +29,11 @@ const NOT_ORDERED = re(
 const NOT_WANTED = re(
   "(?:don'?t|dont|do not|no longer|not) (?:want|need)(?: it)?|cancel\\w*|return (?:it|this|karo|kar do|kardo|the)|send (?:it )?back|take it back|i refuse|not interested|(?:nahi|nahin|nhi|nai) (?:chahiye|chaiye|chahie|chaheye|lena|mangta)|(?:chahiye|chaiye|lena) (?:hi )?(?:nahi|nahin|nhi)|wapa?is? (?:le|ka?r|bhej)\\w*|wapas (?:le|ka?r|bhej)\\w*|vendaam|vendam|venam|venaam|thiruppi (?:anupp\\w*|edu\\w*)",
   "(?:नहीं|नही) (?:चाहिए|चाहिये|लेना)|(?:चाहिए|लेना) (?:ही )?(?:नहीं|नही)|वापस (?:ले|कर|भेज)|रद्द|कैंसिल|வேண்டாம்|திருப்பி அனுப்ப|ரத்து|கேன்சல்",
+);
+/** "Don't cancel", "wapas mat bhejo": the opposite of a cancellation. */
+const DONT_CANCEL = re(
+  "(?:don'?t|dont|do not|never|not|no need to|please don'?t) (?:want to )?(?:cancel|return|send (?:it )?back|take it back)\\w*|(?:cancel|return|wapas|wapis) (?:mat|na|nahi|nahin|nhi)(?: \\w+)?|(?:cancel|return) (?:pannaa?dh?[ei]enga|panna vend?aam|vend?aam)",
+  "(?:रद्द|कैंसिल|वापस) (?:मत|न|ना|नहीं)|(?:ரத்து|கேன்சல்|திருப்பி)[^.!?]{0,12}(?:வேண்டாம்|செய்யாதீ|பண்ணாதீ|அனுப்பாதீ)",
 );
 // Clear even when a day or slot is mentioned. "Not evening, come in the morning" is not a cancellation.
 const CANCEL_CLEARLY = re("cancel\\w*|return|send (?:it )?back|take it back|wapa?i?s|thiruppi", "वापस|रद्द|कैंसिल|திருப்பி|ரத்து|கேன்சல்");
@@ -60,7 +65,7 @@ const ADDRESS_OK = re(
 );
 
 const YES = re(
-  "yes|yess+|y|yp|hn|hmm? ok|all good|looks good|adhu ?dh?aan|adhaan|yehi|yahi|wahi|kar do|kardo|yeah|yep|yup|ya|yea|ok|okay|okey|k|kk|sure|correct|right|confirm(?:ed)?|done|fine|go ahead|perfect|haan?|han|haa|ji|sahi|theek|thik|thk|bilkul|pakka|aama|aamaa|aam|amaam|seri|sari|sarі|kandippa",
+  "yes|yess+|y|yp|hn|hmm? ok|all good|looks good|adhu ?dh?aan|adhaan|yehi|yahi|wahi|kar do|kardo|yeah|yep|yup|ya|yea|ok|okay|okey|k|kk|sure|correct|right|confirm(?:ed)?|done|fine|go ahead|perfect|haan?|ha(?! ?ha)|han|haa|ji|sahi|theek|thik|thk|bilkul|pakka|aama|aamaa|aam|amaam|seri|sari|sarі|kandippa",
   "हाँ|हां|हा(?![\\p{L}\\p{M}])|जी|यही|सही|ठीक|बिल्कुल|ओके|पक्का|ஆம்|ஆமா|ஆமாம்|சரி|ஓகே|👍|👌|✅",
 );
 /** Not a yes, even when it contains "ok" or "sure". Nothing is written on a maybe. */
@@ -68,6 +73,15 @@ const HEDGE = re(
   "not sure|unsure|maybe|perhaps|let me (?:check|ask|see|think)|will (?:check|see|think|confirm|tell|let you know|get back)|get back to you|i'?ll (?:check|see|think|confirm|tell|let you know|get back)|think about it|later|don'?t know|dont know|idk|not yet|if (?:i|he|she|they|my)|depends|shayad|sochta \\w+|sochti \\w+|soch ke|soch kar|puch ke|puchh? kar|pooch ke|pooch kar|bata(?:ta|ti|unga|ungi|oonga) \\w*|baad (?:mein|me) (?:bata\\w*|dekh\\w*)|dekhte hain|dekhta \\w+|pata nahi|yosichu|paathu solren|appuram|apram|kettu solren|theriyala|theriyadhu",
   "शायद|सोच(?:कर|ता|ती|ूँगा|ने)|पूछ ?कर|बाद में (?:बता|देख)|बता(?:ता|ती|ऊँगा|ऊंगा|ऊँगी|ऊंगी)|पता नहीं|देखते हैं|யோசி|தெரியல|தெரியவில்லை|அப்புறம்|பிறகு சொல்|கேட்டு சொல்",
 );
+/** Signs that a message with a "yes" word in it is not a yes to our question: a question back, a condition, a refusal. */
+const DOUBT = re(
+  "but|however|except|unless|can'?t|cannot|won'?t|wont|par|lekin|magar|parantu|aana|aanaa|aanal|what|why|who|when|where|which|how|kya|kyu|kyun|kyon|kaun|kab|kahan|kaise|kaunsa|enna|yaaru|yen|eppo|eppadi|enga|is (?:this|it|that)|are you|do you|(?<=\\p{L} )(?:ya|or)",
+  "\\?|？|लेकिन|मगर|पर(?![\\p{L}\\p{M}])|क्या|क्यों|कौन|कब|कहाँ|कैसे|(?<=\\s)या(?![\\p{L}\\p{M}])|ஆனா|ஆனால்|என்ன|யார்|ஏன்|எப்போ|எங்க|அல்லது",
+);
+// Words that may go with a yes without changing it.
+const WITH_YES = /(?<![\p{L}\p{M}\p{N}])(?:please|pls|plz|sir|madam|bhai|bhaiya|bhaiyya|ji|bro|anna|akka|yaar|it|its|it's|is|that|that's|thats|this|the|i|am|very|much|all|book|confirm|do|done|send|go|ahead|kar|karo|kardo|krdo|kardijiye|kijiye|do|de|dijiye|bhej|bhejo|bhejdo|hai|hain|h|ab|bilkul|ek|dum|pannunga|pannu|panni|podunga|idhu|adhu|dhaan|now|thanks|thank|you|address|time|slot|works|for|me|on|at|in|ko|mein|me|se|wala|only|and|aur|है|हैं|जी|कर|करो|दो|दीजिए|कीजिए|भेज|अब|बिल्कुल|भाई|को|में|यह|ये|बुक|பண்ணுங்க|செய்யுங்கள்|அனுப்புங்க|அனுப்புங்கள்|இது|அது|தான்|இப்ப)(?![\p{L}\p{M}\p{N}])/giu;
+const FAMILY_ORDERED = /(?<!\p{L})(?:(?:my|mera|mere|meri|en|enga) )?(?:brother|sister|wife|husband|son|daughter|mom|mother|dad|father|family|(?:bhai|behen|didi|beti|beta|bete|papa|mummy|biwi|pati)(?: ne)|thambi|anna|akka|thangachi|amma|appa|भाई ने|बहन ने|बेटे ने|बेटी ने|पत्नी ने|पति ने|அண்ணன்|தம்பி|அக்கா|தங்கை|அம்மா|அப்பா|மனைவி|கணவர்)(?!\p{L})/iu;
+
 const NO = re(
   "no|nope|nah|not correct|not right|incorrect|nahi|nahin|nhi|nai|galat|mat karo|illa|illai|illainga|thappu|wrong|wait|ruko",
   "नहीं|नही|गलत|ग़लत|मत करो|रुको|இல்லை|இல்ல|தவறு|தப்பு|👎",
@@ -216,7 +230,7 @@ export function readAddress(text: string, asked: Field | null = null): Pick<Read
   const parts = t.split(/[,\n;।]|\.(?=\s|$)/).map(tidy).filter(Boolean);
   const keep = parts
     .map(dropFiller)
-    .map((p) => p.replace(/^(?:sorry|actually|yes|no|haan|ok|so|please|and|its|it's|it is|is|my|the|new|correct|right|full|sahi|naya|mera|full)\b[\s,]*/giu, ""))
+    .map((p) => p.replace(/^(?:sorry|actually|yes|no(?![\s.]*\d)|haan|ok|so|please|and|its|it's|it is|is|my|the|new|correct|right|full|sahi|naya|mera|full)\b[\s,]*/giu, ""))
     .map((p) => p.replace(/^(?:(?:my |new |full |correct |sahi |naya |mera )*(?:address|adress|addr|पता|முகவரி)\s*(?:is|hai|:|-|है)?)\s*/iu, ""))
     .map(tidy)
     .filter((p) => p && !(ADDRESS_WRONG.test(p) && !/\d/.test(p)) && !/(?:missing|galat|wrong|गलत|ग़लत|தவறு)/iu.test(p) && !/^(?:hai|है|and|plus|landmark|pin ?code|sorry|please|thanks|मन्निक्कवुम्|மன்னிக்கவும்|माफ़ कीजिए|माफ कीजिए)$/iu.test(p));
@@ -275,14 +289,29 @@ export function readByRules(text: string, asked: Field | null = null): Reading {
 
   r.cancel = NOT_ORDERED.test(rest) ? "not_ordered" : NOT_WANTED.test(rest) ? "not_wanted" : null;
   r.prepaid = PREPAID.test(rest);
+  // "Haan return", "हाँ वापस": short and clear, even without a verb.
+  if (!r.cancel && CANCEL_CLEARLY.test(rest) && rest.trim().split(/\s+/).length <= 4) r.cancel = "not_wanted";
+  const keepIt = r.cancel === "not_wanted" && DONT_CANCEL.test(rest);
+  if (keepIt) r.cancel = null;
   if (r.cancel === "not_wanted" && (r.dayOffset !== null || r.slot || r.prepaid || noPrice) && !CANCEL_CLEARLY.test(rest)) r.cancel = null;
   // "I didn't order this... oh wait, my brother did, send it"
   if (r.cancel === "not_ordered" && /(?<!\p{L})(?:brother|sister|wife|husband|son|daughter|mom|dad|bhai|behen|beti|beta|papa|mummy|भाई|बहन|बेटे|बेटी|पत्नी|அண்ணன்|தம்பி|அக்கா|தங்கை)(?!\p{L})/iu.test(rest) && WANTS.test(rest)) r.cancel = null;
-  r.wantsDelivery = (WANTS.test(rest) || r.dayOffset !== null || r.slot !== null) && !r.cancel;
+  r.wantsDelivery = (keepIt || WANTS.test(rest) || r.dayOffset !== null || r.slot !== null) && !r.cancel;
   // "No discount then, ok" and "koi baat nahi" are not a no to our question.
   const answer = rest.replace(new RegExp(NO_PRICE.source, "giu"), " ").replace(/koi (?:baat|bat|problem) (?:nahi|nahin|nhi)|no (?:problem|issues?|worries)|कोई बात नहीं|பரவாயில்ல\p{M}*/giu, " ");
   r.no = NO.test(answer) && !hasAddress;
-  r.yes = YES.test(answer) && !r.no && !HEDGE.test(answer);
+  r.doubt = HEDGE.test(answer) || DOUBT.test(answer);
+  r.familyOrdered = FAMILY_ORDERED.test(answer);
+  if (YES.test(answer) && !r.no && !r.doubt) {
+    // A yes word somewhere is not enough. Take away the yes words, polite words, and the day and slot
+    // (decide.ts checks those). If much is left, the customer is saying something else.
+    let left = answer.replace(new RegExp(YES.source, "giu"), " ").replace(WITH_YES, " ");
+    for (const [r2] of [...DAY_WORDS, ...SLOT_WORDS, ...WEEKDAYS]) left = left.replace(new RegExp(r2.source, "giu"), " ");
+    const extra = left.split(/[^\p{L}\p{M}\p{N}]+/u).filter((x) => /\p{L}/u.test(x)).length;
+    const startsWithYes = new RegExp(`^[^\\p{L}]*(?:${YES.source})`, "iu").test(answer);
+    r.plainYes = extra === 0;
+    r.yes = r.plainYes || (startsWithYes && extra <= 3);
+  }
   return r;
 }
 

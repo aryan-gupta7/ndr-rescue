@@ -10,7 +10,7 @@ const EMAIL = /[\w.+-]+@[\w-]+\.[\w.]+/g;
 export function maskForLlm(text: string, customerName: string): string {
   let t = stripPhones(text).replace(EMAIL, "[EMAIL]").replace(/\d[\d\s-]{1,}\d/g, "[NUM]");
   for (const part of customerName.split(/\s+/)) {
-    if (part.length > 2) t = t.replace(new RegExp(`(?<!\\p{L})${part.replace(/[^\p{L}]/gu, "")}(?!\\p{L})`, "giu"), "[NAME]");
+    if (part.length > 2) t = t.replace(new RegExp(`(?<!\\p{L})${part.replace(/[^\p{L}\p{M}]/gu, "")}(?![\\p{L}\\p{M}])`, "giu"), "[NAME]");
   }
   return t;
 }

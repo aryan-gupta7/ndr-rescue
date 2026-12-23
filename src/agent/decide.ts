@@ -1,6 +1,6 @@
 import { dateProblem, istDate, validDates, type DateProblem } from "../clock.ts";
 import { dayName, has, say, slotName, type Key } from "./copy.ts";
-import type { Action, Lang, Reading, State } from "./types.ts";
+import { emptyReading, newState, type Action, type Lang, type Reading, type State } from "./types.ts";
 
 /** What the state machine needs to know about the shipment. */
 export interface Facts {
@@ -27,8 +27,9 @@ export interface Decision {
 
 const CONFUSED_LIMIT = 3;
 // Pincode prefixes of the pilot cities, to notice when a new pincode belongs to another city.
-const PIN_CITY: Record<string, string> = { "11": "Delhi", "22": "Lucknow", "30": "Jaipur", "40": "Mumbai", "41": "Pune", "50": "Hyderabad", "56": "Bengaluru", "60": "Chennai", "64": "Coimbatore", "80": "Patna" };
-export const cityFor = (pincode: string, onFile: string) => PIN_CITY[pincode.slice(0, 2)] ?? onFile;
+// Three digits, because two cover whole regions (22 is Lucknow but also Varanasi). Anywhere else keeps the city on file.
+const PIN_CITY: Record<string, string> = { "110": "Delhi", "226": "Lucknow", "302": "Jaipur", "400": "Mumbai", "411": "Pune", "500": "Hyderabad", "560": "Bengaluru", "600": "Chennai", "641": "Coimbatore", "800": "Patna" };
+export const cityFor = (pincode: string, onFile: string) => PIN_CITY[pincode.slice(0, 3)] ?? onFile;
 
 export function opening(f: Facts, lang: Lang): string {
   const key = f.reason === "COD_NOT_READY" && !f.prepaidAllowed ? "open_CASH_ONLY" : `open_${f.reason}`;
@@ -97,6 +98,16 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
       (p.kind !== "address" && (saysAddress || r.addressWrong)) ||
       (p.kind !== "prepaid" && p.kind !== "rto" && r.prepaid) ||
       (p.kind === "prepaid" && saysWhen && !r.yes);
+    // A return cannot be undone, so it needs a yes with nothing else in it. "Yes, my brother ordered it" is not one.
+    if (p.kind === "rto" && !changesIt && !r.cancel && ((r.yes && !r.plainYes) || r.familyOrdered)) {
+      s.pending = null;
+      s.asking = "choice";
+      return out(lead, t("which_one"));
+    }
+    if (p.kind === "reattempt" && r.yes && !changesIt && dateProblem(p.date, p.slot)) {
+      s.pending = null; // the slot has passed since we asked
+      return collectWhen();
+    }
     if (r.yes && !r.no && !changesIt && !r.priceAsk) {
       if (p.kind === "prepaid" && saysWhen) mergeWhen();
       s.pending = null;
@@ -104,8 +115,8 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
       s.confused = 0;
       return { state: s, replies: [], action: p };
     }
-    // "Yes, cancel it" to a return read-back is still a yes to the same thing.
-    if (p.kind === "rto" && r.cancel && !r.no && !r.priceAsk) {
+    // Asking for the return a second time counts as a yes: "If they insist, we mark RTO. Don't fight."
+    if (p.kind === "rto" && r.cancel && !r.familyOrdered && !r.priceAsk) {
       s.pending = null;
       return { state: s, replies: [], action: p };
     }
@@ -240,6 +251,13 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
     }
     return out(lead, first, ask);
   }
+}
+
+/** The next question when the agent gets a chat back from the desk. Old read-backs and half-filled answers are gone. */
+export function resume(f: Facts, lang: Lang, done: Pick<State, "addressDone" | "prepaidDone">): Decision {
+  const d = decide({ ...newState(), addressDone: done.addressDone, prepaidDone: done.prepaidDone, asking: done.prepaidDone || done.addressDone ? "when" : null }, { ...emptyReading(), thanks: true }, f, lang, null);
+  d.state.confused = 0;
+  return d;
 }
 
 /** What to say once the TMS has accepted a write, and what to ask next. */

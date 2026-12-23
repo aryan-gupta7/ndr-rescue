@@ -14,7 +14,7 @@ import { llmEnabled } from "./agent/llm.ts";
 
 export async function buildApp() {
   // No request logging: URLs hold chat tokens and bodies hold addresses.
-  const app = Fastify({ logger: false, trustProxy: true, bodyLimit: 64 * 1024 });
+  const app = Fastify({ logger: false, trustProxy: (_address, hop) => hop < config.trustProxyHops, bodyLimit: 64 * 1024 });
 
   app.setErrorHandler((e: any, _req, reply) => {
     const status = e.statusCode ?? (e instanceof TmsError ? 502 : 500);

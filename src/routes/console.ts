@@ -9,9 +9,9 @@ import { config } from "../config.ts";
 import { all, one, type Row } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { metrics } from "../metrics.ts";
-import { applyOutcome, hasOptedOut, inOrder, openConversation, send } from "../orchestrator.ts";
+import { applyOutcome, giveBack, hasOptedOut, inOrder, openConversation, send } from "../orchestrator.ts";
 import { tmsFor } from "../tenants.ts";
-import { requestWrite } from "../writeback.ts";
+import { cancelPending, requestWrite } from "../writeback.ts";
 import { bad, clientId } from "./errors.ts";
 
 // Stateless login: a signed expiry time in an HttpOnly cookie. Changing the password logs everyone out.
@@ -60,7 +60,8 @@ async function detail(id: string) {
   const hide = hideFor(c, writes);
   return {
     ...row({ ...c, last_message: messages.at(-1)?.text }),
-    address_masked: maskAddress(c.line1, c.city, c.pincode), item: c.item, courier_remark: c.courier_remark, city: c.city, chat_url: `/c/${c.token}`,
+    address_masked: maskAddress(c.line1, c.city, c.pincode), item: c.item, courier_remark: c.courier_remark, city: c.city, chat_url: config.demoMode ? `/c/${c.token}` : null, // it opens the chat as the customer, so demo only
+   
     messages: messages.map((m) => ({ id: Number(m.id), from: m.sender, text: hide(m.text), at: m.at })),
     timeline: events.map((e) => ({ at: e.at, source: e.source, event: e.event, detail: e.detail, ok: e.ok })),
     writes: writes.map((w) => ({ id: Number(w.id), kind: w.kind, payload_masked: maskPayload(w.payload), status: w.status, attempts: w.attempts, last_error: w.last_error, created_at: w.created_at, done_at: w.done_at })),
@@ -148,12 +149,12 @@ export function consoleRoutes(app: FastifyInstance) {
     act("takeover", async (c) => {
       if (c.status === "opted_out") throw bad(409, "OPTED_OUT", "The customer has opted out");
       // A finished delivery keeps its result; the desk can still talk to the customer.
-      await one("update conversations set controlled_by='ops', attention_reason=null, status=case when status in ('rescued','rto') then status else 'with_ops' end where id=$1", [c.id]);
+      await one(`update conversations set controlled_by='ops', attention_reason=null, status=case when status in ('rescued','rto') then status else 'with_ops' end,
+        state=case when state->>'booked'='true' then state else state || '{"pending":null,"asking":null,"draft":{}}'::jsonb end where id=$1`, [c.id]);
       await logEvent(c.id, "ops", "desk_took_over");
     });
     act("release", async (c) => {
-      await one("update conversations set controlled_by='agent', attention_reason=null, status=case when status in ('with_ops','needs_ops') then 'open' else status end, state=jsonb_set(state,'{confused}','0') where id=$1", [c.id]);
-      await logEvent(c.id, "ops", "given_back_to_agent");
+      await giveBack(c.id);
     });
     act("messages", async (c, b) => {
       const text = typeof b.text === "string" ? b.text.trim().slice(0, 1000) : "";
@@ -166,8 +167,11 @@ export function consoleRoutes(app: FastifyInstance) {
     act("action", async (c, b) => {
       const a = parseAction(b, c);
       if (a.kind === "reattempt" && c.scheduled_date && b.override !== true) throw bad(409, "ALREADY_SCHEDULED", `Already booked for ${c.scheduled_date} ${c.scheduled_slot}`);
+      const waiting = await one("select payload from writes where conversation_id=$1 and status='pending' and kind<>'opt_out'", [c.id]);
+      if (waiting && b.override !== true) throw bad(409, "ALREADY_SCHEDULED", "An earlier update is still being sent to the TMS. Continue to cancel it and send yours.");
+      if (waiting) await cancelPending(c.id, "Replaced by the desk");
       await logEvent(c.id, "ops", "desk_action", `${a.kind}${b.override === true ? ", second booking confirmed by the desk" : ""}`);
-      const r = await requestWrite(c, a, "ops", await tmsFor(c.tenant_id), b.override === true);
+      const r = await requestWrite(c, a, "ops", await tmsFor(c.tenant_id), { override: b.override === true });
       if (r.status === "failed") throw bad(409, r.code, r.message);
       if (r.status === "done") {
         await applyOutcome(c.id, a);

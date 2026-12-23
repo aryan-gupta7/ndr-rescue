@@ -17,6 +17,9 @@ export interface Reading {
   priceAsk: boolean; // wants a discount, refund or free delivery
   offTopic: boolean;
   thanks: boolean;
+  doubt: boolean; // a maybe, a condition or a question: never a yes
+  plainYes: boolean; // nothing in the message but the yes
+  familyOrdered: boolean; // names a family member as the one who ordered
   addressWrong: boolean;
   addressOk: boolean;
   dayOffset: number | null;
@@ -28,7 +31,7 @@ export interface Reading {
 
 export const emptyReading = (): Reading => ({
   lang: null, optOut: false, abuse: false, human: false, yes: false, no: false, wantsDelivery: false, cancel: null,
-  prepaid: false, priceAsk: false, offTopic: false, thanks: false, addressWrong: false, addressOk: false,
+  prepaid: false, priceAsk: false, offTopic: false, thanks: false, doubt: false, plainYes: false, familyOrdered: false, addressWrong: false, addressOk: false,
   dayOffset: null, slot: null, line1: null, landmark: null, pincode: null,
 });
 

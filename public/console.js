@@ -14,7 +14,7 @@ const OUTCOMES = {
   rto: 'Return to seller', opt_out: 'Customer opted out', abuse: 'Closed after abuse', no_reply: 'No reply',
 };
 const WRITES = { ...OUTCOMES, address: 'Address corrected' };
-const WRITE_STATUS = { pending: 'Pending', done: 'Done', failed: 'Failed' };
+const WRITE_STATUS = { pending: 'Pending', done: 'Done', failed: 'Failed', unknown: 'No clear answer', cancelled: 'Cancelled' };
 const SOURCES = { agent: 'Agent', tms: 'Courier system', ops: 'Desk', system: 'System' };
 
 const rupees = (n) => `Rs ${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
@@ -287,7 +287,7 @@ function renderDetail(d) {
     el('dd', {}, name === 'Customer chat' ? chatLink(value) : value),
   ]));
 
-  renderIfChanged($('writes'), d.writes, () => (d.writes.length ? d.writes.map((w) => el('li', { className: w.status === 'failed' ? 'bad' : '' },
+  renderIfChanged($('writes'), d.writes, () => (d.writes.length ? d.writes.map((w) => el('li', { className: ['failed', 'unknown'].includes(w.status) ? 'bad' : '' },
     el('div', {}, el('strong', {}, WRITES[w.kind] ?? w.kind), ` · ${WRITE_STATUS[w.status] ?? w.status} · ${w.attempts} ${w.attempts === 1 ? 'try' : 'tries'}`),
     el('div', {}, plain(w.payload_masked)),
     w.last_error && el('div', { className: 'error-text' }, `Last error: ${w.last_error}`),

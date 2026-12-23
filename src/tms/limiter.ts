@@ -2,6 +2,9 @@
 export type Priority = "chat" | "background";
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** `go(true)` = you may send. `go(false)` = the deadline passed while waiting. */
+interface Waiter { until: number; go: (ok: boolean) => void }
+
 /**
  * Sliding window: at most `max` requests in any 60 s, per TMS key.
  * Waiting chat requests always go before background ones, so polling 2,000 NDRs
@@ -9,8 +12,8 @@ export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
  */
 export class RateLimiter {
   private sent: number[] = [];
-  private chat: (() => void)[] = [];
-  private background: (() => void)[] = [];
+  private chat: Waiter[] = [];
+  private background: Waiter[] = [];
   private pausedUntil = 0;
   private timer: NodeJS.Timeout | null = null;
   private max: number;
@@ -23,9 +26,10 @@ export class RateLimiter {
     this.windowMs = windowMs;
   }
 
-  acquire(priority: Priority): Promise<void> {
-    return new Promise((resolve) => {
-      this[priority].push(resolve);
+  /** Resolves true when it is your turn, or false if that did not happen before `until`. */
+  acquire(priority: Priority, until = Infinity): Promise<boolean> {
+    return new Promise((go) => {
+      this[priority].push({ until, go });
       this.pump();
     });
   }
@@ -38,6 +42,9 @@ export class RateLimiter {
   private pump() {
     if (this.timer) return;
     const now = Date.now();
+    for (const q of ["chat", "background"] as const) {
+      this[q] = this[q].filter((x) => x.until > now || (x.go(false), false));
+    }
     this.sent = this.sent.filter((t) => now - t < this.windowMs);
     if (now >= this.pausedUntil) {
       while (this.chat.length && this.sent.length < this.max) this.grant(this.chat, now);
@@ -52,9 +59,9 @@ export class RateLimiter {
     }
   }
 
-  private grant(queue: (() => void)[], now: number) {
+  private grant(queue: Waiter[], now: number) {
     this.sent.push(now);
-    queue.shift()!();
+    queue.shift()!.go(true);
   }
 }
 

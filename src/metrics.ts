@@ -19,7 +19,7 @@ export async function metrics() {
     from conversations`))!;
   // Checked against what we actually sent, not against what the index should prevent.
   const doubles = await one("select count(*) as n from (select 1 from writes where kind='reattempt' and status='done' group by tenant_id, ndr_id having count(*) > 1) x");
-  const failed = await one("select count(*) as n from writes where status='failed'");
+  const failed = await one("select count(*) as n from writes where status in ('failed','unknown')");
   const by = async (col: string) => (await all(`select ${col}, ${COUNTS} from conversations group by 1 order by count(*) desc`)).map((r) => ({ [col]: r[col], total: n(r.total), contacted: n(r.contacted), rescued: n(r.rescued) }));
   const contacted = Number(c.contacted), rescued = Number(c.rescued), cost = Number(c.cost ?? 0);
   return {

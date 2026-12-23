@@ -1,5 +1,5 @@
 import { all, one, type Row } from "./db.ts";
-import { clock } from "./clock.ts";
+import { clock, dateProblem } from "./clock.ts";
 import { TmsError, type Shipment, type TmsClient } from "./tms/client.ts";
 import type { Priority } from "./tms/limiter.ts";
 import type { Action } from "./agent/types.ts";
@@ -13,6 +13,8 @@ export type WriteResult =
 
 const PATH: Record<Action["kind"], string> = { reattempt: "reattempt", address: "address", prepaid: "payment-mode", rto: "rto", opt_out: "opt-out" };
 const MAX_TRIES = 8;
+/** How long a customer or the desk waits for the TMS before we say "not confirmed yet" and carry on in the background. */
+const WAIT_MS = 25_000;
 
 const body = (a: Action) => {
   if (a.kind === "reattempt") return { date: a.date, slot: a.slot, note: "Agreed with customer on chat" };
@@ -30,26 +32,29 @@ export const describe = (a: Action) => {
 };
 
 /** Records the write in the outbox, then tries to send it. */
-export async function requestWrite(conv: Row, action: Action, by: "agent" | "ops", tms: TmsClient, override = false): Promise<WriteResult> {
+export async function requestWrite(conv: Row, action: Action, by: "agent" | "ops", tms: TmsClient, o: { override?: boolean; onSaved?: () => Promise<unknown> } = {}): Promise<WriteResult> {
   // The key names the shipment, the NDR and which request this is. It is saved before the first
   // attempt, so every retry (even after a restart) reuses it. The AWB must be in it: the TMS
   // answers a reused key with the first shipment's result, whatever AWB is in the URL.
   const n = Number((await one("select count(*) as n from writes where tenant_id=$1 and ndr_id=$2 and kind=$3", [conv.tenant_id, conv.ndr_id, action.kind]))!.n) + 1;
   const row = await one(
-    `insert into writes (conversation_id, tenant_id, awb, ndr_id, kind, payload, idem_key, requested_by)
-     values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict do nothing returning *`,
-    [conv.id, conv.tenant_id, conv.awb, conv.ndr_id, action.kind, JSON.stringify(action), `${conv.awb}:${conv.ndr_id}:${action.kind}:${n}`, by],
+    `insert into writes (conversation_id, tenant_id, awb, ndr_id, kind, payload, idem_key, requested_by, override)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict do nothing returning *`,
+    [conv.id, conv.tenant_id, conv.awb, conv.ndr_id, action.kind, JSON.stringify(action), `${conv.awb}:${conv.ndr_id}:${action.kind}:${n}`, by, o.override ?? false],
   );
   if (!row) return { status: "failed", code: "ALREADY_SCHEDULED", message: "A re-attempt is already booked for this NDR" };
-  return sendWrite(row, tms, "chat", override);
+  await o.onSaved?.(); // the yes is now safe in the outbox
+  return sendWrite(row, tms, "chat");
 }
 
 /** Sends one outbox row. Safe to call again for the same row. */
-export async function sendWrite(row: Row, tms: TmsClient, priority: Priority, override = false): Promise<WriteResult> {
+export async function sendWrite(row: Row, tms: TmsClient, priority: Priority): Promise<WriteResult> {
   const action = row.payload as Action;
-  const fail = async (code: string, message: string): Promise<WriteResult> => {
-    await one("update writes set status='failed', last_error=$2, attempts=attempts+1 where id=$1", [row.id, `${code}: ${message}`]);
-    await logEvent(row.conversation_id, "tms", `${row.kind}_failed`, `${code}: ${message}`, false);
+  const until = Date.now() + WAIT_MS;
+  // "unknown" keeps the one-booking index in force, because the write may have landed.
+  const fail = async (code: string, message: string, status = "failed"): Promise<WriteResult> => {
+    await one("update writes set status=$3, last_error=$2, attempts=attempts+1 where id=$1", [row.id, `${code}: ${message}`, status]);
+    await logEvent(row.conversation_id, "tms", `${row.kind}_${status}`, `${code}: ${message}`, false);
     return { status: "failed", code, message };
   };
   const done = async (shipment: Shipment | null, note = ""): Promise<WriteResult> => {
@@ -61,20 +66,20 @@ export async function sendWrite(row: Row, tms: TmsClient, priority: Priority, ov
   try {
     // Read before writing. Someone else (the desk, another system) may have changed the shipment,
     // or an earlier try of ours may have worked and only its reply was lost.
-    const now = await tms.shipment(row.awb, priority);
+    const now = await tms.shipment(row.awb, priority, until);
     if (hasEffect(now, action)) return await done(now, "already in place");
-    const blocked = whyBlocked(now, action, override);
+    const blocked = whyBlocked(now, action, row.override);
     if (blocked) return await fail(blocked[0], blocked[1]);
 
-    const after = await tms.write(row.awb, PATH[action.kind], body(action), row.idem_key, priority);
+    const after = await tms.write(row.awb, PATH[action.kind], body(action), row.idem_key, priority, until);
     // A 200 is not proof. Check that it is our shipment and that it now says what we asked for.
-    if (after.awb !== row.awb || !hasEffect(after, action)) return await fail("WRONG_RESULT", "The TMS accepted the write but its reply does not match the request");
+    if (after.awb !== row.awb || !hasEffect(after, action)) return await fail("WRONG_RESULT", "The TMS accepted the write but its reply does not match the request", "unknown");
     return await done(after);
   } catch (e) {
     if (!(e instanceof TmsError)) throw e;
     if (!e.temporary) return fail(e.code, e.message);
-    if (row.attempts + 1 >= MAX_TRIES) return fail("GAVE_UP", `No clear answer after ${MAX_TRIES} rounds (${e.message})`);
-    const waitSec = Math.min(30 * 2 ** row.attempts, 900);
+    if (row.attempts + 1 >= MAX_TRIES) return fail("GAVE_UP", `No clear answer after ${MAX_TRIES} rounds (${e.message})`, "unknown");
+    const waitSec = Math.min(5 * 2 ** row.attempts, 900);
     await one("update writes set attempts=attempts+1, last_error=$2, next_try_at=now() + make_interval(secs => $3) where id=$1", [row.id, `${e.code}: ${e.message}`, waitSec]);
     await logEvent(row.conversation_id, "tms", `${row.kind}_retrying`, e.message, null);
     return { status: "pending" };
@@ -95,9 +100,17 @@ function whyBlocked(s: Shipment, a: Action, override: boolean): [string, string]
   // The TMS itself accepts all of these, so the check has to be ours.
   if (s.status.startsWith("RTO")) return ["IN_RTO", "Shipment is already going back to the brand"];
   if (s.status === "DELIVERED") return ["DELIVERED", "Shipment is already delivered"];
+  if (a.kind === "reattempt" && dateProblem(a.date, a.slot)) return ["SLOT_PASSED", `${a.date} ${a.slot} can no longer be booked`];
   if (s.next_attempt && !override && (a.kind === "reattempt" || a.kind === "rto"))
     return ["ALREADY_SCHEDULED", `Already booked for ${s.next_attempt.date} ${s.next_attempt.slot}`];
   return null;
+}
+
+/** Stops bookings that are still waiting to be sent. The next write reads the shipment first, in case one had landed. */
+export async function cancelPending(conversationId: string, why: string): Promise<number> {
+  const rows = await all("update writes set status='cancelled', last_error=$2 where conversation_id=$1 and status='pending' and kind<>'opt_out' returning kind", [conversationId, why]);
+  for (const r of rows) await logEvent(conversationId, "system", `${r.kind}_cancelled`, why);
+  return rows.length;
 }
 
 export const dueWrites = () => all("select * from writes where status='pending' and next_try_at <= now() order by id limit 20");

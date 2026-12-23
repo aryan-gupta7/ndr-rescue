@@ -78,7 +78,9 @@ create table if not exists writes (
   payload jsonb not null,
   idem_key text not null unique,
   requested_by text not null,          -- agent | ops
-  status text not null default 'pending', -- pending | done | failed
+  override boolean not null default false, -- the desk confirmed a second booking
+  -- pending | done | failed (refused, nothing written) | unknown (no clear answer, it may have been written) | cancelled
+  status text not null default 'pending',
   attempts int not null default 0,
   last_error text,
   next_try_at timestamptz not null default now(),
@@ -89,7 +91,7 @@ create index if not exists writes_conv on writes (conversation_id, id);
 create index if not exists writes_pending on writes (next_try_at) where status = 'pending';
 -- The agent may book one re-attempt per NDR. The database enforces it, not just the code.
 create unique index if not exists one_agent_reattempt on writes (tenant_id, ndr_id)
-  where kind = 'reattempt' and requested_by = 'agent' and status <> 'failed';
+  where kind = 'reattempt' and requested_by = 'agent' and status not in ('failed', 'cancelled');
 
 create table if not exists opt_outs (
   tenant_id text not null,

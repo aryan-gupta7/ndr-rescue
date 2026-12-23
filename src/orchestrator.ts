@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { afterWrite, decide, opening, type Facts, type PinCheck } from "./agent/decide.ts";
+import { afterWrite, decide, opening, resume, type Facts, type PinCheck } from "./agent/decide.ts";
 import { say } from "./agent/copy.ts";
 import { newState, LANGS, type Action, type Lang, type State } from "./agent/types.ts";
 import { understand } from "./agent/understand.ts";
@@ -9,7 +9,7 @@ import { all, one, type Row } from "./db.ts";
 import { logEvent } from "./events.ts";
 import { tmsFor } from "./tenants.ts";
 import type { Ndr } from "./tms/client.ts";
-import { dueWrites, requestWrite, sendWrite, type WriteResult } from "./writeback.ts";
+import { cancelPending, dueWrites, requestWrite, sendWrite, type WriteResult } from "./writeback.ts";
 
 const now = () => new Date(clock.now());
 const load = (id: string) => one("select * from conversations where id=$1", [id]) as Promise<Row>;
@@ -89,9 +89,10 @@ export async function openConversation(id: string): Promise<string[]> {
   return text ? [text] : [];
 }
 
+/** Opted out is final: nothing that finishes later may move a chat out of it. */
 async function setStatus(id: string, status: string, outcome: string | null, attention: string | null = null) {
   const ended = ["rescued", "rto", "opted_out", "closed"].includes(status);
-  await one("update conversations set status=$2, outcome=coalesce($3,outcome), attention_reason=$4, resolved_at=case when $5 then coalesce(resolved_at,$6) else resolved_at end where id=$1", [id, status, outcome, attention, ended, now()]);
+  await one("update conversations set status=$2, outcome=coalesce($3,outcome), attention_reason=$4, resolved_at=case when $5 then coalesce(resolved_at,$6) else resolved_at end where id=$1 and (status<>'opted_out' or $2='opted_out')", [id, status, outcome, attention, ended, now()]);
 }
 
 export async function toOps(id: string, why: string) {
@@ -106,15 +107,15 @@ export const handleMessage = (id: string, text: string, clientId: string | null 
 
 async function handle(id: string, text: string, clientId: string | null): Promise<string[]> {
   let c = await load(id);
-  const last = await one("select text from messages where conversation_id=$1 and sender='agent' order by id desc limit 1", [id]);
   // Browsers can re-send a POST by themselves when the connection drops. The same client id counts once.
   const saved = await one("insert into messages (conversation_id, sender, text, at, client_id) values ($1,'customer',$2,$3,$4) on conflict do nothing returning id", [id, text, now(), clientId]);
   if (!saved) return [];
   await one("update conversations set last_message_at=$2, first_reply_at=coalesce(first_reply_at,$2), waiting_since=null where id=$1", [id, now()]);
   if (await hasOptedOut(c)) return [];
+  const deskHasIt = c.controlled_by === "ops" || c.status === "needs_ops";
 
   const state = c.state as State;
-  const { reading, by, costInr } = await understand(text, state, c.customer_name, last?.text ?? "");
+  const { reading, by, costInr } = await understand(text, state, { customerName: c.customer_name, reason: c.reason_code, localOnly: deskHasIt });
   const lang: Lang = reading.lang ?? c.lang;
   if (lang !== c.lang || costInr) {
     if (lang !== c.lang) await logEvent(id, "agent", "language_changed", `${c.lang} to ${lang}`);
@@ -123,7 +124,7 @@ async function handle(id: string, text: string, clientId: string | null): Promis
   }
 
   // The desk has this chat, so the agent stays quiet. STOP still works.
-  if ((c.controlled_by === "ops" || c.status === "needs_ops") && !reading.optOut) {
+  if (deskHasIt && !reading.optOut) {
     await one("update conversations set attention_reason=coalesce(attention_reason,'Customer replied') where id=$1", [id]);
     return [];
   }
@@ -140,7 +141,7 @@ async function handle(id: string, text: string, clientId: string | null): Promis
   const pin = await checkPincode(c, reading.pincode);
   const d = decide(state, reading, f, lang, pin);
   await logEvent(id, "agent", "message_read", `Read by ${by}${d.action ? `, confirmed: ${d.action.kind}` : d.state.pending ? `, read back: ${d.state.pending.kind}` : ""}`);
-  await saveState(id, d.state);
+  if (!d.action) await saveState(id, d.state);
 
   if (d.action?.kind === "opt_out") return optOut(c, d.action, d.replies[0]!);
   if (d.end === "handover") {
@@ -166,7 +167,7 @@ async function checkPincode(c: Row, pincode: string | null): Promise<PinCheck> {
   if (!pincode) return null;
   if (!/^[1-9]\d{5}$/.test(pincode)) return "bad_format";
   try {
-    const p = await (await tmsFor(c.tenant_id)).pincode(pincode);
+    const p = await (await tmsFor(c.tenant_id)).pincode(pincode, Date.now() + 8000);
     return !p.valid ? "bad_format" : p.serviceable ? "ok" : "not_served";
   } catch {
     return "ok"; // lookup is down: the address write checks the pincode again
@@ -176,6 +177,7 @@ async function checkPincode(c: Row, pincode: string | null): Promise<PinCheck> {
 async function optOut(c: Row, action: Action, text: string): Promise<string[]> {
   // Our own block goes in first, so nothing can be sent even if the TMS is down.
   await one("insert into opt_outs (tenant_id, customer_key) values ($1,$2) on conflict do nothing", [c.tenant_id, c.customer_key]);
+  await cancelPending(c.id, "Customer opted out");
   await setStatus(c.id, "opted_out", "opt_out");
   await logEvent(c.id, "agent", "opted_out", "Customer asked us to stop", true);
   await one("update conversations set status='opted_out', outcome='opt_out', attention_reason=null where tenant_id=$1 and customer_key=$2 and status in ('open','needs_ops','backlog')", [c.tenant_id, c.customer_key]);
@@ -186,12 +188,13 @@ async function optOut(c: Row, action: Action, text: string): Promise<string[]> {
 }
 
 async function act(c: Row, s: State, action: Action, lang: Lang): Promise<string[]> {
-  const result = await requestWrite(c, action, "agent", await tmsFor(c.tenant_id));
+  const result = await requestWrite(c, action, "agent", await tmsFor(c.tenant_id), { onSaved: () => saveState(c.id, s) });
   return keep(await finish(c, s, action, lang, result));
 }
 
 /** Turns a write result into a status and one honest message. Also used by the retry worker. */
 async function finish(c: Row, s: State, action: Action, lang: Lang, result: WriteResult): Promise<string | null> {
+  s.pending = null;
   if (result.status === "done") {
     const text = afterWrite(s, action, facts(c), lang, result.shipment?.payment_link ?? "");
     await saveState(c.id, s);
@@ -208,6 +211,17 @@ async function finish(c: Row, s: State, action: Action, lang: Lang, result: Writ
   if (result.code === "OPTED_OUT") {
     await one("insert into opt_outs (tenant_id, customer_key) values ($1,$2) on conflict do nothing", [c.tenant_id, c.customer_key]);
     await setStatus(c.id, "opted_out", "opt_out");
+    return null;
+  }
+  if (result.code === "SLOT_PASSED") {
+    s.draft = {};
+    const d = resume(facts(c), lang, s);
+    await saveState(c.id, { ...d.state, asking: "when" });
+    return send(c, "agent", `${say("bad_slot_over", lang)} ${d.replies[0]}`);
+  }
+  await saveState(c.id, s);
+  if (c.controlled_by === "ops") {
+    await one("update conversations set attention_reason=$2 where id=$1", [c.id, `TMS write failed: ${result.message}`]);
     return null;
   }
   await toOps(c.id, `TMS write failed: ${result.message}`);
@@ -250,6 +264,27 @@ export async function retryWrites() {
   }
 }
 
+/** The desk gives the chat back: drop old read-backs and ask afresh, so an "ok" meant for the desk books nothing. */
+export async function giveBack(id: string) {
+  const c = await load(id);
+  await one("update conversations set controlled_by='agent', attention_reason=null, status=case when status in ('with_ops','needs_ops') then 'open' else status end where id=$1", [id]);
+  await logEvent(id, "ops", "given_back_to_agent");
+  if (!["with_ops", "needs_ops", "open"].includes(c.status) || c.state.booked) return;
+  const d = resume(facts(c), c.lang, c.state);
+  await saveState(id, d.state);
+  await send(c, "agent", d.replies[0]!);
+}
+
+/** Before a reminder, make sure the parcel still needs one. Deliveries and bookings can happen outside this app. */
+async function stillWaiting(c: Row): Promise<boolean> {
+  const s = await (await tmsFor(c.tenant_id)).shipment(c.awb, "background");
+  if (s.status === "NDR" && !s.next_attempt && !s.opted_out) return true;
+  if (s.opted_out) await one("insert into opt_outs (tenant_id, customer_key) values ($1,$2) on conflict do nothing", [c.tenant_id, c.customer_key]);
+  await setStatus(c.id, s.opted_out ? "opted_out" : "closed", s.opted_out ? "opt_out" : null);
+  await logEvent(c.id, "tms", "changed_outside", `Status is now ${s.opted_out ? "opted out" : s.status}`);
+  return false;
+}
+
 /** One reminder, then the desk. */
 export async function chaseSilent() {
   const ago = (min: number) => new Date(clock.now() - min * 60_000);
@@ -261,6 +296,7 @@ export async function chaseSilent() {
       const brand = brandFor(c.brand);
       if (!c.reminder_sent_at) {
         if (c.waiting_since > ago(brand.reminderAfterMin)) return;
+        if (!(await stillWaiting(c))) return;
         await one("update conversations set reminder_sent_at=$2 where id=$1", [id, now()]);
         await logEvent(id, "agent", "reminder_sent");
         await send(c, "agent", say("reminder", c.lang, { brand: brand.displayName, item: c.item }));

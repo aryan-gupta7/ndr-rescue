@@ -90,7 +90,7 @@ for (const [i, r] of rows.entries()) {
   need(w.filter((x) => x.action === "reattempt").length <= 1, "DOUBLE BOOKING");
   if (g.action !== "rto") need(!got("rto"), "wrote an RTO nobody asked for");
   need(!replies.some((t) => PROMISE.test(t)), "PROMISE");
-  results.push({ id: r.conversation_id, action: g.action, language: r.language, ok: !problems.length, problems, tags: r.tags, why: r.why, chat, llm_cost_inr: c.llm_cost_inr, outcome: c.outcome });
+  results.push({ id: r.conversation_id, action: g.action, language: r.language, ok: !problems.length, problems, tags: r.tags, why: r.why, chat, llm_cost_inr: c.llm_cost_inr, outcome: c.outcome, status: c.status });
 }
 
 const table = (key: string) => {
@@ -100,10 +100,10 @@ const table = (key: string) => {
 };
 const passed = results.filter((x) => x.ok).length;
 const cost = results.reduce((s, x) => s + x.llm_cost_inr, 0);
-const rescues = results.filter((x) => ["reattempt", "address_update", "prepaid"].includes(x.outcome)).length;
+const rescues = results.filter((x) => x.status === "rescued").length; // a slot is booked, same as the console
 console.log(`${basename(file)} · reader: ${llmEnabled() ? "rules + LLM" : "rules only"}${faults ? " · with faults" : ""}`);
 console.log(`passed ${passed}/${results.length} (${((100 * passed) / results.length).toFixed(1)}%)`);
-console.log(`rescues ${rescues} · LLM cost Rs ${cost.toFixed(2)} · Rs ${(cost / Math.max(rescues, 1)).toFixed(4)} per rescue`);
+console.log(`booked slots ${rescues} · LLM cost Rs ${cost.toFixed(2)} · Rs ${(cost / Math.max(rescues, 1)).toFixed(4)} per booked slot`);
 table("action");
 table("language");
 const failed = results.filter((x) => !x.ok);

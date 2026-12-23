@@ -29,7 +29,7 @@ slot: "morning" | "afternoon" | "evening" | null. Night counts as evening.
 Booleans default to false. Do not guess: if a day or slot is not stated, use null.`;
 
 /** Returns null on any failure. The caller then uses the rules alone. */
-export async function readByLlm(masked: string, lastAgentText: string): Promise<{ reading: Reading; costInr: number } | null> {
+export async function readByLlm(masked: string, ourQuestion: string): Promise<{ reading: Reading; costInr: number } | null> {
   const { baseUrl, apiKey, model, timeoutMs, usdPerMTokIn, usdPerMTokOut, inrPerUsd } = config.llm;
   try {
     const res = await fetch(`${baseUrl}/chat/completions`, {
@@ -41,7 +41,7 @@ export async function readByLlm(masked: string, lastAgentText: string): Promise<
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: systemPrompt() },
-          { role: "user", content: JSON.stringify({ our_last_message: lastAgentText, customer_message: masked }) },
+          { role: "user", content: JSON.stringify({ we_last_asked: ourQuestion, customer_message: masked }) },
         ],
       }),
       signal: AbortSignal.timeout(timeoutMs),

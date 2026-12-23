@@ -45,8 +45,8 @@ interface CallOptions {
   body?: unknown;
   idemKey?: string;
   priority?: Priority;
-  /** stop starting new attempts after this long */
-  budgetMs?: number;
+  /** Give up at this time (ms since epoch). Covers waiting for the limiter, retries and the request itself. */
+  until?: number;
 }
 
 const TIMEOUT_MS = 10_000;
@@ -69,12 +69,12 @@ export class TmsClient {
    * A POST without an idempotency key is never retried: a lost reply may hide a write that worked.
    */
   private async call<T>(method: "GET" | "POST", path: string, o: CallOptions = {}): Promise<T> {
-    const deadline = Date.now() + (o.budgetMs ?? 40_000);
+    const deadline = o.until ?? Date.now() + 40_000;
     const mayRetry = method === "GET" || !!o.idemKey;
     let last = new TmsError("TIMEOUT", "TMS did not answer in time", 0, true);
 
-    for (let attempt = 0; attempt === 0 || (mayRetry && Date.now() < deadline); attempt++) {
-      await this.limiter.acquire(o.priority ?? "chat");
+    for (let attempt = 0; attempt === 0 || mayRetry; attempt++) {
+      if (Date.now() >= deadline || !(await this.limiter.acquire(o.priority ?? "chat", deadline))) break;
       let waitMs = Math.min(this.backoffMs * 2 ** attempt, 8000) * (0.5 + Math.random() / 2);
       try {
         const res = await fetch(this.baseUrl + path, {
@@ -85,7 +85,7 @@ export class TmsClient {
             ...(o.idemKey && { "idempotency-key": o.idemKey }),
           },
           body: o.body === undefined ? undefined : JSON.stringify(o.body),
-          signal: AbortSignal.timeout(TIMEOUT_MS),
+          signal: AbortSignal.timeout(Math.max(1, Math.min(TIMEOUT_MS, deadline - Date.now()))),
         });
         // Reading the body can also fail when the reply is cut off, so it stays inside the try.
         const text = await res.text();
@@ -105,7 +105,8 @@ export class TmsClient {
         if (e instanceof TmsError) throw e;
         last = new TmsError("NO_REPLY", (e as Error).message, 0, true);
       }
-      if (mayRetry && waitMs) await sleep(waitMs);
+      if (!mayRetry) break;
+      if (waitMs) await sleep(Math.min(waitMs, Math.max(0, deadline - Date.now())));
     }
     throw last;
   }
@@ -115,7 +116,7 @@ export class TmsClient {
     while (page) {
       const r: { data: Ndr[]; next_page: number | null } = await this.call("GET", `/v1/ndr?status=${status}&page=${page}&per_page=50`, {
         priority: "background",
-        budgetMs: 180_000,
+        until: Date.now() + 180_000,
       });
       yield r.data;
       page = r.next_page;
@@ -127,16 +128,16 @@ export class TmsClient {
     return r.data.find((n) => n.awb === awb) ?? null;
   }
 
-  shipment(awb: string, priority: Priority = "chat") {
-    return this.call<Shipment>("GET", `/v1/shipments/${encodeURIComponent(awb)}`, { priority });
+  shipment(awb: string, priority: Priority = "chat", until?: number) {
+    return this.call<Shipment>("GET", `/v1/shipments/${encodeURIComponent(awb)}`, { priority, until });
   }
 
-  pincode(pin: string) {
-    return this.call<{ pincode: string; valid: boolean; serviceable: boolean }>("GET", `/v1/pincodes/${encodeURIComponent(pin)}`);
+  pincode(pin: string, until?: number) {
+    return this.call<{ pincode: string; valid: boolean; serviceable: boolean }>("GET", `/v1/pincodes/${encodeURIComponent(pin)}`, { until });
   }
 
-  write(awb: string, action: string, body: unknown, idemKey: string, priority: Priority = "chat") {
-    return this.call<Shipment>("POST", `/v1/shipments/${encodeURIComponent(awb)}/${action}`, { body, idemKey, priority });
+  write(awb: string, action: string, body: unknown, idemKey: string, priority: Priority = "chat", until?: number) {
+    return this.call<Shipment>("POST", `/v1/shipments/${encodeURIComponent(awb)}/${action}`, { body, idemKey, priority, until });
   }
 
   registerWebhook(url: string) {
