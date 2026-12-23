@@ -1,0 +1,6 @@
+{
+  "default": { "displayName": null, "prepaid": true, "autoOpen": true, "reminderAfterMin": null, "handoverAfterMin": null },
+  "Lenskart Lite": { "prepaid": false },
+  "Wakefit": { "reminderAfterMin": 60 },
+  "Bombay Shaving Co": { "displayName": "Bombay Shaving Company" }
+}

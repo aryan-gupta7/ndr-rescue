@@ -31,6 +31,18 @@ const T = {
     hinglish: "Hi, main {brand} ka delivery assistant hoon. Cash ready nahi tha, isliye aapka {item} deliver nahi ho paya. Aap online pay karna chahenge, ya hum cash ke liye kisi aur din aayein?",
     ta: "வணக்கம், நான் {brand} டெலிவரி உதவியாளர். பணம் தயாராக இல்லாததால் உங்கள் {item} கொடுக்க முடியவில்லை. ஆன்லைனில் செலுத்த விரும்புகிறீர்களா, அல்லது வேறொரு நாள் பணம் வாங்க வரலாமா?",
   },
+  open_CASH_ONLY: {
+    en: "Hi, this is the {brand} delivery assistant. Your {item} could not be delivered because the cash was not ready. When should we come again? Tell me the day and morning, afternoon or evening.",
+    hi: "नमस्ते, मैं {brand} का डिलीवरी असिस्टेंट हूँ। कैश तैयार न होने से आपका {item} नहीं दिया जा सका। हम दोबारा कब आएँ? दिन बताइए, और सुबह, दोपहर या शाम।",
+    hinglish: "Hi, main {brand} ka delivery assistant hoon. Cash ready nahi tha, isliye aapka {item} deliver nahi ho paya. Dobara kab aayein? Din bataiye, aur subah, dopahar ya shaam.",
+    ta: "வணக்கம், நான் {brand} டெலிவரி உதவியாளர். பணம் தயாராக இல்லாததால் உங்கள் {item} கொடுக்க முடியவில்லை. மீண்டும் எப்போது வரலாம்? நாள் சொல்லுங்கள், காலை, மதியம் அல்லது மாலை என்றும் சொல்லுங்கள்.",
+  },
+  prepaid_off: {
+    en: "I can't switch this order to online payment. It is cash on delivery.",
+    hi: "इस ऑर्डर को ऑनलाइन भुगतान में नहीं बदला जा सकता। यह कैश ऑन डिलीवरी है।",
+    hinglish: "Yeh order online payment mein nahi badal sakta. Yeh cash on delivery hai.",
+    ta: "இந்த ஆர்டரை ஆன்லைன் கட்டணமாக மாற்ற முடியாது. இது கேஷ் ஆன் டெலிவரி.",
+  },
   open_CUSTOMER_REFUSED: {
     en: "Hi, this is the {brand} delivery assistant. Our courier says your {item} was not accepted. Do you still want it delivered, or should we return it?",
     hi: "नमस्ते, मैं {brand} का डिलीवरी असिस्टेंट हूँ। हमारे कूरियर के अनुसार आपका {item} स्वीकार नहीं किया गया। क्या आप इसे मँगवाना चाहते हैं, या हम इसे वापस भेज दें?",

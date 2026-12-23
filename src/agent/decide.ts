@@ -11,6 +11,7 @@ export interface Facts {
   city: string;
   line1: string;
   pincode: string;
+  prepaidAllowed: boolean;
 }
 export type PinCheck = "ok" | "bad_format" | "not_served" | null;
 
@@ -30,7 +31,7 @@ const PIN_CITY: Record<string, string> = { "11": "Delhi", "22": "Lucknow", "30":
 export const cityFor = (pincode: string, onFile: string) => PIN_CITY[pincode.slice(0, 2)] ?? onFile;
 
 export function opening(f: Facts, lang: Lang): string {
-  const key = `open_${f.reason}`;
+  const key = f.reason === "COD_NOT_READY" && !f.prepaidAllowed ? "open_CASH_ONLY" : `open_${f.reason}`;
   const v = { brand: f.brand, item: f.item };
   return `${say(has(key) ? key : "open_CUSTOMER_NOT_REACHABLE", lang, v)}\n${say("stop_line", lang)}`;
 }
@@ -47,6 +48,10 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
     s.pending = null;
     return { ...out(first, t("handover")), end: "handover", why };
   };
+
+  // This brand takes cash only: say so, then carry on with a new slot.
+  const cashOnly = r.prepaid && !f.prepaidAllowed && !r.optOut;
+  if (cashOnly) r = { ...r, prepaid: false, wantsDelivery: true };
 
   const saysAddress = !!(r.line1 || r.landmark || r.pincode);
   const saysWhen = r.dayOffset !== null || r.slot !== null;
@@ -75,7 +80,7 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
     return out(t("already_booked", { day: dayName(date!, lang), slot: slotName(slot!, lang) }));
   }
 
-  const lead = r.priceAsk ? t("no_price_promise") : "";
+  const lead = [r.priceAsk && t("no_price_promise"), cashOnly && t("prepaid_off")].filter(Boolean).join(" ");
   if (r.priceAsk && !actionable && !s.pending) {
     s.asking = "choice";
     return out(lead);
@@ -150,7 +155,7 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
   }
 
   // 5. Nothing usable. A bare "yes" to an either/or question lands here too.
-  if (r.yes && f.reason !== "CUSTOMER_REFUSED" && f.reason !== "COD_NOT_READY" && s.asking !== "choice") return collectWhen();
+  if (r.yes && f.reason !== "CUSTOMER_REFUSED" && (f.reason !== "COD_NOT_READY" || !f.prepaidAllowed) && s.asking !== "choice") return collectWhen();
   return confused();
 
   // ---- helpers ----
@@ -225,7 +230,7 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
     let ask: string;
     if (s.asking === "line1" || s.asking === "landmark" || s.asking === "pincode") ask = t(`ask_${s.asking}`);
     else if (s.asking === "choice" || (f.reason === "CUSTOMER_REFUSED" && !s.asking)) ask = t("which_one");
-    else if (f.reason === "COD_NOT_READY" && !s.asking) ask = t("online_or_cash");
+    else if (f.reason === "COD_NOT_READY" && f.prepaidAllowed && !s.asking) ask = t("online_or_cash");
     else if (f.reason === "ADDRESS_ISSUE" && !s.addressDone) {
       s.asking = "line1";
       ask = t("ask_line1");

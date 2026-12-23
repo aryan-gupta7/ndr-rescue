@@ -1,3 +1,4 @@
+import { brandFor } from "./brands.ts";
 import { clock } from "./clock.ts";
 import { config } from "./config.ts";
 import { all, one } from "./db.ts";
@@ -35,8 +36,8 @@ export async function poll() {
 /** Starts chats for recent failures. Older ones stay as backlog for the desk to start. */
 async function openFresh() {
   const since = new Date(clock.now() - config.autoOpenMaxAgeHours * 3600_000);
-  const fresh = await all("select id from conversations where tenant_id=$1 and status='backlog' and attempted_at > $2 order by attempted_at desc limit 500", [liveTenant, since]);
-  for (const { id } of fresh) await openIfBacklog(id);
+  const fresh = await all("select id, brand from conversations where tenant_id=$1 and status='backlog' and attempted_at > $2 order by attempted_at desc limit 500", [liveTenant, since]);
+  for (const c of fresh) if (brandFor(c.brand).autoOpen) await openIfBacklog(c.id);
 }
 
 const openIfBacklog = (id: string) =>
@@ -50,5 +51,5 @@ export async function ingestAwb(awb: string) {
   const n = await (await tmsFor(liveTenant)).ndrByAwb(awb);
   if (!n || n.status === "closed") return;
   const { conv } = await addNdr(liveTenant, n, "live");
-  await openIfBacklog(conv.id);
+  if (brandFor(n.brand).autoOpen) await openIfBacklog(conv.id);
 }

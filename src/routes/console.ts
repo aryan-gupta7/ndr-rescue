@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { cityFor } from "../agent/decide.ts";
 import { maskAddress, maskChat, maskName, maskPhone, maskText } from "../agent/mask.ts";
 import type { Action } from "../agent/types.ts";
+import { brandFor } from "../brands.ts";
 import { dateProblem, SLOTS, type Slot } from "../clock.ts";
 import { config } from "../config.ts";
 import { all, one, type Row } from "../db.ts";
@@ -75,7 +76,10 @@ function parseAction(b: any, c: Row): Action {
     return { kind: "reattempt", date: b.date, slot: b.slot };
   }
   if (b?.kind === "rto") return { kind: "rto", reason: text(b.reason, 200) || "Returned by the desk" };
-  if (b?.kind === "prepaid") return { kind: "prepaid" };
+  if (b?.kind === "prepaid") {
+    if (!brandFor(c.brand).prepaid) throw bad(409, "CASH_ONLY", `${c.brand} orders are cash only`);
+    return { kind: "prepaid" };
+  }
   if (b?.kind === "address") {
     const a = { line1: text(b.line1, 200), landmark: text(b.landmark, 100), pincode: text(b.pincode, 6) };
     if (!a.line1 || !a.landmark || !/^[1-9]\d{5}$/.test(a.pincode)) throw bad(400, "BAD_REQUEST", "Street, landmark and a 6-digit pincode are needed");

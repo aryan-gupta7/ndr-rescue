@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { parseBrands } from "../src/brands.ts";
 import { clock } from "../src/clock.ts";
 import { all, closeDb, one } from "../src/db.ts";
 import { addNdr, chaseSilent, handleMessage, openConversation, retryWrites } from "../src/orchestrator.ts";
@@ -164,6 +165,28 @@ test("silence: one reminder, then the desk", async () => {
   assert.equal((await all("select 1 from messages where conversation_id=$1", [c.id])).length, 2);
   const r = await conv(c.id);
   assert.deepEqual([r.status, r.outcome], ["needs_ops", "no_reply"]);
+});
+
+test("a cash-only brand never switches to prepaid", async () => {
+  const c = await w.chat({ brand: "Lenskart Lite", reason_code: "COD_NOT_READY" });
+  assert.match((await handleMessage(c.id, "can I pay by UPI?"))[0]!, /can't switch this order.*Which day/);
+  await handleMessage(c.id, "yes");
+  assert.equal(w.writes(c.awb).length, 0);
+});
+
+test("a brand's own reminder time is used", async () => {
+  const c = await w.chat({ brand: "Wakefit" });
+  const sent = async () => (await conv(c.id)).reminder_sent_at !== null;
+  clock.now = () => MONDAY + 45 * 60_000; await chaseSilent();
+  assert.equal(await sent(), false);
+  clock.now = () => MONDAY + 61 * 60_000; await chaseSilent();
+  assert.equal(await sent(), true);
+  clock.now = () => MONDAY;
+});
+
+test("a mistake in brands.json is refused", () => {
+  assert.throws(() => parseBrands({ Plum: { prepiad: false } }), /unknown setting/);
+  assert.throws(() => parseBrands({ Plum: { prepaid: "no" } }), /must be a boolean/);
 });
 
 test("the agent is silent while the desk has the chat", async () => {

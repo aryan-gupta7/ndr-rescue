@@ -3,8 +3,8 @@ import { afterWrite, decide, opening, type Facts, type PinCheck } from "./agent/
 import { say } from "./agent/copy.ts";
 import { newState, LANGS, type Action, type Lang, type State } from "./agent/types.ts";
 import { understand } from "./agent/understand.ts";
+import { brandFor, shortestWait } from "./brands.ts";
 import { clock } from "./clock.ts";
-import { config } from "./config.ts";
 import { all, one, type Row } from "./db.ts";
 import { logEvent } from "./events.ts";
 import { tmsFor } from "./tenants.ts";
@@ -75,7 +75,7 @@ export async function send(c: Row, sender: "agent" | "ops", text: string, final 
   return text;
 }
 
-const facts = (c: Row): Facts => ({ reason: c.reason_code, remark: c.courier_remark, brand: c.brand, item: c.item, city: c.city, line1: c.line1, pincode: c.pincode });
+const facts = (c: Row): Facts => ({ reason: c.reason_code, remark: c.courier_remark, brand: brandFor(c.brand).displayName, item: c.item, city: c.city, line1: c.line1, pincode: c.pincode, prepaidAllowed: brandFor(c.brand).prepaid });
 
 export async function openConversation(id: string): Promise<string[]> {
   const c = await load(id);
@@ -253,17 +253,18 @@ export async function retryWrites() {
 /** One reminder, then the desk. */
 export async function chaseSilent() {
   const ago = (min: number) => new Date(clock.now() - min * 60_000);
-  const quiet = await all("select id from conversations where status='open' and controlled_by='agent' and waiting_since <= $1 order by waiting_since limit 100", [ago(Math.min(config.reminderAfterMin, config.handoverAfterMin))]);
+  const quiet = await all("select id from conversations where status='open' and controlled_by='agent' and waiting_since <= $1 order by waiting_since", [ago(shortestWait())]);
   for (const { id } of quiet) {
     await inOrder(id, async () => {
       const c = await load(id);
       if (c.status !== "open" || c.controlled_by !== "agent" || !c.waiting_since || (await writeInFlight(id))) return;
+      const brand = brandFor(c.brand);
       if (!c.reminder_sent_at) {
-        if (c.waiting_since > ago(config.reminderAfterMin)) return;
+        if (c.waiting_since > ago(brand.reminderAfterMin)) return;
         await one("update conversations set reminder_sent_at=$2 where id=$1", [id, now()]);
         await logEvent(id, "agent", "reminder_sent");
-        await send(c, "agent", say("reminder", c.lang, { brand: c.brand, item: c.item }));
-      } else if (c.waiting_since <= ago(config.handoverAfterMin)) {
+        await send(c, "agent", say("reminder", c.lang, { brand: brand.displayName, item: c.item }));
+      } else if (c.waiting_since <= ago(brand.handoverAfterMin)) {
         if (!c.first_reply_at) await one("update conversations set outcome='no_reply' where id=$1", [id]);
         await toOps(id, "No reply after one reminder");
       }

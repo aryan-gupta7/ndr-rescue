@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { LANGS } from "../agent/types.ts";
 import { maskAwb } from "../agent/mask.ts";
+import { brandFor } from "../brands.ts";
 import { config } from "../config.ts";
 import { all, one, type Row } from "../db.ts";
 import { ingestAwb, liveTenant } from "../ingest.ts";
@@ -18,7 +19,7 @@ const byToken = async (token: string): Promise<Row> => {
 };
 
 const view = async (c: Row) => ({
-  brand: c.brand, awb_masked: maskAwb(c.awb), item: c.item, lang: c.lang, status: c.status, opted_out: c.status === "opted_out",
+  brand: brandFor(c.brand).displayName, awb_masked: maskAwb(c.awb), item: c.item, lang: c.lang, status: c.status, opted_out: c.status === "opted_out",
   messages: (await all("select id, sender, text, at from messages where conversation_id=$1 order by id", [c.id])).map((m) => ({ id: Number(m.id), from: m.sender, text: m.text, at: m.at })),
 });
 
