@@ -51,8 +51,7 @@ create table if not exists messages (
   sender text not null,                -- agent | customer | ops | system
   text text not null,
   client_id text,                      -- set by the browser, so a repeated POST counts once
-  at timestamptz not null default now(),
-  unique (conversation_id, client_id)
+  at timestamptz not null default now()
 );
 create index if not exists messages_conv on messages (conversation_id, id);
 
@@ -87,11 +86,16 @@ create table if not exists writes (
   created_at timestamptz not null default now(),
   done_at timestamptz
 );
+-- Databases made before these columns existed. Safe to run on every start.
+alter table writes add column if not exists override boolean not null default false;
+alter table messages add column if not exists client_id text;
+create unique index if not exists messages_client on messages (conversation_id, client_id);
 create index if not exists writes_conv on writes (conversation_id, id);
 create index if not exists writes_pending on writes (next_try_at) where status = 'pending';
 -- The agent may book one re-attempt per NDR. The database enforces it, not just the code.
-create unique index if not exists one_agent_reattempt on writes (tenant_id, ndr_id)
+create unique index if not exists one_live_agent_reattempt on writes (tenant_id, ndr_id)
   where kind = 'reattempt' and requested_by = 'agent' and status not in ('failed', 'cancelled');
+drop index if exists one_agent_reattempt; -- older version, which also counted cancelled writes
 
 create table if not exists opt_outs (
   tenant_id text not null,
