@@ -8,7 +8,8 @@ import { clock } from "./clock.ts";
 import { all, one, type Row } from "./db.ts";
 import { logEvent } from "./events.ts";
 import { tmsFor } from "./tenants.ts";
-import type { Ndr } from "./tms/client.ts";
+import { TmsError, type Ndr, type Shipment } from "./tms/client.ts";
+import type { Priority } from "./tms/limiter.ts";
 import { cancelPending, dueWrites, requestWrite, sendWrite, type WriteResult } from "./writeback.ts";
 
 const now = () => new Date(clock.now());
@@ -112,6 +113,11 @@ async function handle(id: string, text: string, clientId: string | null): Promis
   if (!saved) return [];
   await one("update conversations set last_message_at=$2, first_reply_at=coalesce(first_reply_at,$2), waiting_since=null where id=$1", [id, now()]);
   if (await hasOptedOut(c)) return [];
+  if ((c.state as State).booked) {
+    await syncShipment(id, "chat"); // someone may have moved or cancelled the booking since
+    c = await load(id);
+    if (c.status === "opted_out") return [];
+  }
   let deskHasIt = c.controlled_by === "ops" || c.status === "needs_ops";
 
   const state = c.state as State;
@@ -192,9 +198,11 @@ async function optOut(c: Row, action: Action, text: string): Promise<string[]> {
   await one("update conversations set status='opted_out', outcome='opt_out', attention_reason=null where tenant_id=$1 and customer_key=$2 and status in ('open','needs_ops','backlog')", [c.tenant_id, c.customer_key]);
   const sent = await send(c, "agent", text, true);
   const r = await requestWrite(c, action, "agent", await tmsFor(c.tenant_id));
-  if (r.status === "failed") await one("update conversations set attention_reason=$2 where id=$1", [c.id, `Opt-out not saved in TMS: ${r.message}`]);
+  if (r.status === "failed") await optOutFailed(c.id, r.message);
   return keep(sent);
 }
+
+const optOutFailed = (id: string, why: string) => one("update conversations set attention_reason=$2 where id=$1", [id, `Opt-out not saved in TMS: ${why}`]);
 
 async function act(c: Row, s: State, action: Action, lang: Lang): Promise<string[]> {
   const result = await requestWrite(c, action, "agent", await tmsFor(c.tenant_id), { onSaved: () => saveState(c.id, s) });
@@ -254,22 +262,80 @@ export async function applyOutcome(id: string, a: Action) {
 
 // ---- Background work ----------------------------------------------------------------------------
 
-/** Writes that hit a temporary fault. Same row, same key. */
+/** Writes that hit a temporary fault. Same row, same key. Run side by side, so one slow TMS key does not hold up the rest. */
 export async function retryWrites() {
-  for (const w of await dueWrites()) {
-    await inOrder(w.conversation_id, async () => {
+  await Promise.all((await dueWrites()).map((w) =>
+    inOrder(w.conversation_id, async () => {
       const row = await one("select * from writes where id=$1 and status='pending'", [w.id]);
       if (!row) return;
       const c = await load(w.conversation_id);
       const result = await sendWrite(row, await tmsFor(row.tenant_id), "background");
       if (result.status === "pending") return; // the customer already knows it is delayed
-      if (row.requested_by === "ops") {
-        if (result.status === "done") await applyOutcome(c.id, row.payload);
+      if (result.status === "failed" && row.kind === "opt_out") await optOutFailed(c.id, result.message);
+      else if (row.requested_by === "ops") {
+        if (result.status === "done") await deskWrote(c, row.payload);
         else await one("update conversations set attention_reason=$2 where id=$1", [c.id, `TMS write failed: ${result.message}`]);
       } else if (row.kind !== "opt_out") {
         await finish(c, c.state, row.payload, c.lang, result);
       }
-    });
+    })));
+}
+
+/** After a desk write reached the TMS: update the chat, and tell the customer about a booking or a return. */
+export async function deskWrote(c: Row, a: Action) {
+  await applyOutcome(c.id, a);
+  const s: State = { ...c.state, pending: null };
+  const text = afterWrite(s, a, facts(c), c.lang, "");
+  if (a.kind === "address" || a.kind === "prepaid") s.asking = null; // the desk is talking, so the agent asks nothing
+  await one("update conversations set attention_reason=null, state=$2 where id=$1", [c.id, JSON.stringify(s)]);
+  if (c.opened_at && (a.kind === "reattempt" || a.kind === "rto")) await send(c, "agent", text);
+}
+
+// ---- Changes made in the TMS by others -----------------------------------------------------------
+
+const seenShipments = new Map<string, { at: number; s: Shipment | null }>();
+const FRESH_MS = 30_000;
+
+/** The last shipment we read for this chat, for the console timeline. Starts a new read when that is old. Never makes the desk wait. */
+export function shipmentFor(c: Row): Shipment | null {
+  const hit = seenShipments.get(c.id);
+  if (!hit || Date.now() - hit.at > FRESH_MS) {
+    if (seenShipments.size > 500) seenShipments.clear();
+    seenShipments.set(c.id, { at: Date.now(), s: hit?.s ?? null });
+    inOrder(c.id, () => syncShipment(c.id, "background")).catch((e) => console.error("shipment not read:", e.message));
+  }
+  return hit?.s ?? null;
+}
+
+/** Reads the shipment and brings the chat in line with it. Call inside the chat's queue. */
+export async function syncShipment(id: string, priority: Priority): Promise<void> {
+  const c = await load(id);
+  if (await writeInFlight(id)) return;
+  let s: Shipment;
+  try {
+    s = await (await tmsFor(c.tenant_id)).shipment(c.awb, priority, Date.now() + 8000);
+  } catch (e) {
+    if (e instanceof TmsError) return; // keep what we know
+    throw e;
+  }
+  seenShipments.set(id, { at: Date.now(), s });
+  const changed = (what: string) => logEvent(id, "tms", "changed_outside", what);
+  if (s.opted_out && c.status !== "opted_out") {
+    await one("insert into opt_outs (tenant_id, customer_key) values ($1,$2) on conflict do nothing", [c.tenant_id, c.customer_key]);
+    await setStatus(id, "opted_out", "opt_out");
+    return void (await changed("Customer opted out"));
+  }
+  if (["opted_out", "backlog"].includes(c.status)) return;
+  if (s.status.startsWith("RTO")) {
+    if (c.status === "rto") return;
+    await setStatus(id, "rto", "rto");
+    return void (await changed("The parcel is going back to the brand"));
+  }
+  const n = s.status === "REATTEMPT_SCHEDULED" ? s.next_attempt : null;
+  if (n && (n.date !== c.scheduled_date || n.slot !== c.scheduled_slot)) {
+    const state: State = { ...c.state, pending: null, asking: null, booked: true, draft: { date: n.date, slot: n.slot } };
+    await one("update conversations set scheduled_date=$2, scheduled_slot=$3, state=$4 where id=$1", [id, n.date, n.slot, JSON.stringify(state)]);
+    await changed(`Booked for ${n.date} ${n.slot}`);
   }
 }
 
@@ -313,6 +379,6 @@ export async function chaseSilent() {
         if (!c.first_reply_at) await one("update conversations set outcome='no_reply' where id=$1", [id]);
         await toOps(id, SOFT_HANDOVER.silent);
       }
-    });
+    }).catch((e) => console.error("reminder check failed:", e.message)); // the next round tries again
   }
 }

@@ -6,7 +6,7 @@ import { after, before, test } from "node:test";
 import { clock } from "../src/clock.ts";
 import { config } from "../src/config.ts";
 import { closeDb, one } from "../src/db.ts";
-import { chaseSilent, giveBack, handleMessage, retryWrites, send } from "../src/orchestrator.ts";
+import { chaseSilent, deskWrote, giveBack, handleMessage, retryWrites, send } from "../src/orchestrator.ts";
 import { TmsClient, TmsError } from "../src/tms/client.ts";
 import { RateLimiter } from "../src/tms/limiter.ts";
 import { maskForLlm } from "../src/agent/mask.ts";
@@ -235,3 +235,67 @@ for (const t of ["your full refund is approved", "is it fun sized?", "Shital her
   test(`"${t}" is not abuse`, () => assert.ok(!readByRules(t).abuse));
 for (const t of ["f*** you and your shitty company", "fuck off", "हरामखोर कुत्ते कहीं के", "neenga ellam waste, thirudanga"])
   test(`"${t}" is abuse`, () => assert.ok(readByRules(t).abuse));
+
+// ---- Third review: TMS and write-back -----------------------------------------------------------
+
+test("a read that answers about another shipment is never taken as booked", async () => {
+  const c = await w.chat();
+  await talk(c.id, "tomorrow evening");
+  const real = w.tms.shipments.get(c.awb)!;
+  const other = w.tms.shipments.get((await w.chat()).awb)!;
+  Object.assign(other, { status: "REATTEMPT_SCHEDULED", next_attempt: { date: "2026-12-22", slot: "evening" } });
+  w.tms.shipments.set(c.awb, other); // the TMS mixes the two up, then recovers
+  setTimeout(() => w.tms.shipments.set(c.awb, real), 30);
+  await talk(c.id, "yes");
+  assert.equal(w.writes(c.awb, "reattempt").length, 1);
+});
+
+test("a write whose reply names another shipment is checked by reading again", async () => {
+  const c = await w.chat();
+  await talk(c.id, "tomorrow evening");
+  w.tms.faults = [null, "wrong"];
+  assert.match((await talk(c.id, "yes"))[0]!, /booked/);
+  assert.equal(w.writes(c.awb).length, 1);
+});
+
+test("a booking made elsewhere while we retry is not doubled", async () => {
+  const c = await w.chat();
+  await talk(c.id, "tomorrow evening");
+  w.tms.faults = [null, "error"];
+  const s = w.tms.shipments.get(c.awb)!;
+  const orig = w.tms.faults.shift.bind(w.tms.faults);
+  w.tms.faults.shift = () => { const f = orig(); if (f === "error") Object.assign(s, { status: "REATTEMPT_SCHEDULED", next_attempt: { date: "2026-12-23", slot: "morning" } }); return f; };
+  await talk(c.id, "yes");
+  assert.equal(w.writes(c.awb).length, 0);
+  assert.equal((await conv(c.id)).status, "needs_ops");
+});
+
+test("an opt-out the TMS refuses on retry is shown to the desk", async () => {
+  const c = await w.chat();
+  await talk(c.id, "STOP");
+  w.tms.shipments.delete(c.awb); // now answers 404
+  await one("update writes set status='pending', next_try_at=now() - interval '1 second' where conversation_id=$1", [c.id]);
+  await retryWrites();
+  const r = await conv(c.id);
+  assert.match(r.attention_reason, /Opt-out not saved/);
+  assert.equal(r.status, "opted_out");
+});
+
+test("a return made in the TMS is noticed before we say it is booked", async () => {
+  const c = await w.chat();
+  await talk(c.id, "tomorrow evening", "yes");
+  w.tms.shipments.get(c.awb)!.status = "RTO_CONFIRMED";
+  const [reply] = await talk(c.id, "when will it come?");
+  assert.doesNotMatch(reply!, /booked/);
+  assert.equal((await conv(c.id)).outcome, "rto");
+});
+
+test("the customer is told when the desk books, and a late yes does not book again", async () => {
+  const c = await w.chat();
+  await talk(c.id, "tomorrow evening");
+  await deskWrote(await conv(c.id), { kind: "reattempt", date: "2026-12-23", slot: "morning" });
+  const last = (await one("select text from messages where conversation_id=$1 order by id desc limit 1", [c.id])) as any;
+  assert.match(last.text, /23 December.*morning/);
+  await talk(c.id, "yes");
+  assert.equal(w.writes(c.awb).length, 0);
+});

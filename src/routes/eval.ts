@@ -25,6 +25,7 @@ export function evalRoutes(app: FastifyInstance) {
     const { conv } = await addNdr(tenant, ndr, "eval");
     const messages = await inOrder(conv.id, async () => {
       const c = (await one("select * from conversations where id=$1", [conv.id]))!;
+      if (c.controlled_by === "ops") return []; // the desk has this chat, don't take it back
       // Asked again for the same AWB: start over, unless the outcome is already in the TMS.
       if (["rescued", "rto", "opted_out"].includes(c.status)) {
         const last = await one("select text from messages where conversation_id=$1 and sender='agent' order by id desc limit 1", [c.id]);

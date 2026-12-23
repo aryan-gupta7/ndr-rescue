@@ -9,7 +9,7 @@ import { config } from "../config.ts";
 import { all, one, type Row } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { metrics } from "../metrics.ts";
-import { applyOutcome, giveBack, hasOptedOut, inOrder, openConversation, send } from "../orchestrator.ts";
+import { deskWrote, giveBack, hasOptedOut, inOrder, openConversation, send, shipmentFor } from "../orchestrator.ts";
 import { tmsFor } from "../tenants.ts";
 import { cancelPending, requestWrite } from "../writeback.ts";
 import { bad, clientId } from "./errors.ts";
@@ -58,12 +58,15 @@ async function detail(id: string) {
     all("select * from writes where conversation_id=$1 order by id", [id]),
   ]);
   const hide = hideFor(c, writes);
+  // What the TMS itself has on record, so changes made by others show up next to ours.
+  const onRecord = (shipmentFor(c)?.timeline ?? []).map((t) => ({ at: t.at, source: "tms_record", event: t.event.toLowerCase(), detail: hide(t.detail ?? ""), ok: null }));
+  const timeline = [...events.map((e) => ({ at: e.at, source: e.source, event: e.event, detail: e.detail, ok: e.ok })), ...onRecord].sort((x, y) => +new Date(x.at) - +new Date(y.at));
   return {
     ...row({ ...c, last_message: messages.at(-1)?.text }),
     address_masked: maskAddress(c.line1, c.city, c.pincode), item: c.item, courier_remark: c.courier_remark, city: c.city, chat_url: config.demoMode ? `/c/${c.token}` : null, // it opens the chat as the customer, so demo only
    
     messages: messages.map((m) => ({ id: Number(m.id), from: m.sender, text: hide(m.text), at: m.at })),
-    timeline: events.map((e) => ({ at: e.at, source: e.source, event: e.event, detail: e.detail, ok: e.ok })),
+    timeline,
     writes: writes.map((w) => ({ id: Number(w.id), kind: w.kind, payload_masked: maskPayload(w.payload), status: w.status, attempts: w.attempts, last_error: w.last_error, created_at: w.created_at, done_at: w.done_at })),
     scheduled: c.scheduled_date ? { date: c.scheduled_date, slot: c.scheduled_slot } : null,
   };
@@ -173,11 +176,7 @@ export function consoleRoutes(app: FastifyInstance) {
       await logEvent(c.id, "ops", "desk_action", `${a.kind}${b.override === true ? ", second booking confirmed by the desk" : ""}`);
       const r = await requestWrite(c, a, "ops", await tmsFor(c.tenant_id), { override: b.override === true });
       if (r.status === "failed") throw bad(409, r.code, r.message);
-      if (r.status === "done") {
-        await applyOutcome(c.id, a);
-        await one("update conversations set attention_reason=null, state=jsonb_set(state,'{pending}','null') where id=$1", [c.id]);
-        if (a.kind === "reattempt") await one("update conversations set state = state || jsonb_build_object('booked', true, 'draft', jsonb_build_object('date',$2::text,'slot',$3::text)) where id=$1", [c.id, a.date, a.slot]);
-      }
+      if (r.status === "done") await deskWrote(c, a);
     });
     act("resolve", async (c, b) => {
       if (!["needs_ops", "with_ops", "open"].includes(c.status)) throw bad(409, "NOT_OPEN", "This chat is already finished");

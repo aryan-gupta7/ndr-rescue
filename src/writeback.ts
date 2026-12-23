@@ -1,7 +1,7 @@
 import { all, one, type Row } from "./db.ts";
-import { clock, dateProblem } from "./clock.ts";
+import { clock, dateProblem, offsetOf } from "./clock.ts";
 import { TmsError, type Shipment, type TmsClient } from "./tms/client.ts";
-import type { Priority } from "./tms/limiter.ts";
+import { sleep, type Priority } from "./tms/limiter.ts";
 import type { Action } from "./agent/types.ts";
 import { logEvent } from "./events.ts";
 import { maskAddress } from "./agent/mask.ts";
@@ -16,8 +16,8 @@ const MAX_TRIES = 8;
 /** How long a customer or the desk waits for the TMS before we say "not confirmed yet" and carry on in the background. */
 const WAIT_MS = 25_000;
 
-const body = (a: Action) => {
-  if (a.kind === "reattempt") return { date: a.date, slot: a.slot, note: "Agreed with customer on chat" };
+const body = (a: Action, by: string) => {
+  if (a.kind === "reattempt") return { date: a.date, slot: a.slot, note: by === "ops" ? "Booked by the desk" : "Agreed with customer on chat" };
   if (a.kind === "address") return { line1: a.line1, landmark: a.landmark, city: a.city, pincode: a.pincode };
   if (a.kind === "prepaid") return { mode: "prepaid" };
   if (a.kind === "rto") return { reason: a.reason };
@@ -64,22 +64,32 @@ export async function sendWrite(row: Row, tms: TmsClient, priority: Priority): P
   };
 
   try {
-    // Read before writing. Someone else (the desk, another system) may have changed the shipment,
-    // or an earlier try of ours may have worked and only its reply was lost.
-    const now = await tms.shipment(row.awb, priority, until);
-    if (hasEffect(now, action)) return await done(now, "already in place");
-    const blocked = whyBlocked(now, action, row.override);
-    if (blocked) return await fail(blocked[0], blocked[1]);
-
-    const after = await tms.write(row.awb, PATH[action.kind], body(action), row.idem_key, priority, until);
-    // A 200 is not proof. Check that it is our shipment and that it now says what we asked for.
-    if (after.awb !== row.awb || !hasEffect(after, action)) return await fail("WRONG_RESULT", "The TMS accepted the write but its reply does not match the request", "unknown");
-    return await done(after);
+    for (let i = 0; ; i++) {
+      // Read before every try. Someone else (the desk, another system) may have changed the shipment,
+      // or our last try may have worked and only its reply was lost.
+      const now = await tms.shipment(row.awb, priority, until);
+      if (hasEffect(now, action)) return await done(now, i || row.attempts ? "found in place on re-read" : "already in place");
+      const blocked = whyBlocked(now, action, row.override);
+      if (blocked) return await fail(blocked[0], blocked[1]);
+      try {
+        const after = await tms.write(row.awb, PATH[action.kind], body(action, row.requested_by), row.idem_key, priority, until, true);
+        // A 200 is not proof. Check that it is our shipment and that it now says what we asked for.
+        if (after.awb === row.awb && hasEffect(after, action)) return await done(after);
+        const check = await tms.shipment(row.awb, priority, until);
+        if (hasEffect(check, action)) return await done(check, "confirmed on re-read");
+        return await fail("WRONG_RESULT", "The TMS accepted the write but the shipment does not show it", "unknown");
+      } catch (e) {
+        const pause = tms.backoff(i);
+        if (!(e instanceof TmsError) || !e.temporary || Date.now() + pause >= until) throw e;
+        await sleep(pause);
+      }
+    }
   } catch (e) {
     if (!(e instanceof TmsError)) throw e;
     if (!e.temporary) return fail(e.code, e.message);
-    if (row.attempts + 1 >= MAX_TRIES) return fail("GAVE_UP", `No clear answer after ${MAX_TRIES} rounds (${e.message})`, "unknown");
-    const waitSec = Math.min(5 * 2 ** row.attempts, 900);
+    // An opt-out is a legal duty, so we never stop trying to deliver it.
+    if (row.attempts + 1 >= MAX_TRIES && row.kind !== "opt_out") return fail("GAVE_UP", `No clear answer after ${MAX_TRIES} rounds (${e.message})`, "unknown");
+    const waitSec = Math.min(5 * 2 ** Math.min(row.attempts, 10), 900);
     await one("update writes set attempts=attempts+1, last_error=$2, next_try_at=now() + make_interval(secs => $3) where id=$1", [row.id, `${e.code}: ${e.message}`, waitSec]);
     await logEvent(row.conversation_id, "tms", `${row.kind}_retrying`, e.message, null);
     return { status: "pending" };
@@ -101,7 +111,8 @@ function whyBlocked(s: Shipment, a: Action, override: boolean): [string, string]
   if (s.status.startsWith("RTO")) return ["IN_RTO", "Shipment is already going back to the brand"];
   if (s.status === "DELIVERED") return ["DELIVERED", "Shipment is already delivered"];
   if (a.kind === "reattempt" && dateProblem(a.date, a.slot)) return ["SLOT_PASSED", `${a.date} ${a.slot} can no longer be booked`];
-  if (s.next_attempt && !override && (a.kind === "reattempt" || a.kind === "rto"))
+  // A slot in the past is the failed attempt this NDR is about, not a live booking.
+  if (s.next_attempt && offsetOf(s.next_attempt.date) >= 0 && !override && (a.kind === "reattempt" || a.kind === "rto"))
     return ["ALREADY_SCHEDULED", `Already booked for ${s.next_attempt.date} ${s.next_attempt.slot}`];
   return null;
 }

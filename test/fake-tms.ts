@@ -12,8 +12,8 @@ export class FakeTms {
   shipments = new Map<string, Shipment & { timeline: any[] }>();
   writes: { awb: string; action: string; body: any }[] = []; // writes that took effect
   requests: { method: string; path: string; key?: string }[] = [];
-  /** Queue of faults, one used per request: error = 500 without acting, drop = act, then cut the connection. */
-  faults: ("error" | "drop" | "429")[] = [];
+  /** Queue of faults, one used per request: error = 500 without acting, drop = act, then cut the connection, wrong = act, then answer about another shipment, null = none. */
+  faults: ("error" | "drop" | "429" | "wrong" | null)[] = [];
   chance = { error: 0, drop: 0 };
   serviceable = (_pin: string) => true;
   url = "";
@@ -38,7 +38,7 @@ export class FakeTms {
       const url = new URL(req.url!, "http://x");
       const key = req.headers["idempotency-key"] as string | undefined;
       this.requests.push({ method: req.method!, path: url.pathname, key });
-      const fault = this.faults.shift() ?? (Math.random() < this.chance.error ? "error" : Math.random() < this.chance.drop ? "drop" : null);
+      const fault = this.faults.length ? this.faults.shift() : (Math.random() < this.chance.error ? "error" : Math.random() < this.chance.drop ? "drop" : null);
       const reply = (status: number, body: unknown, headers = {}) => {
         res.writeHead(status, { "content-type": "application/json", ...headers });
         res.end(JSON.stringify(body));
@@ -47,6 +47,7 @@ export class FakeTms {
       if (fault === "429") return reply(429, { error: { code: "RATE_LIMITED", message: "Slow down" } }, { "retry-after": "1" });
       const [status, body] = this.handle(req.method!, url, raw ? JSON.parse(raw) : {}, key);
       if (fault === "drop") return void req.socket.destroy();
+      if (fault === "wrong") return reply(200, { ...(body as Shipment), awb: "OTHER" });
       reply(status, body);
     });
     await new Promise<void>((r) => this.server.listen(0, "127.0.0.1", r));
@@ -87,6 +88,7 @@ export class FakeTms {
     } else if (p[2] === "rto") s.status = "RTO_CONFIRMED";
     else if (p[2] === "opt-out") s.opted_out = true;
     else return err(404, "NOT_FOUND");
+    s.timeline.push({ at: new Date().toISOString(), event: p[2]!, detail: "" });
     this.writes.push({ awb: s.awb, action: p[2]!, body });
     const { timeline: _t, ...result } = structuredClone(s);
     if (key) this.seen.set(key, result);

@@ -15,16 +15,19 @@ export async function poll() {
   if (polling || !liveTenant) return;
   polling = true;
   try {
-    let seen = 0;
+    let seen = 0, skipped = 0;
     for await (const page of (await tmsFor(liveTenant)).listNdrs("open")) {
-      for (const n of page) await addNdr(liveTenant, n, "live");
+      for (const n of page) {
+        // One bad record must not hide the ones after it.
+        await addNdr(liveTenant, n, "live").catch((e) => { skipped++; console.error("NDR skipped:", n?.ndr_id, e.message); });
+      }
       seen += page.length;
       ingestState.seen = Math.max(ingestState.seen, seen);
       await openFresh(); // don't make customers wait for the last page
     }
     ingestState.seen = seen;
     ingestState.last_poll_at = new Date().toISOString();
-    ingestState.last_error = null;
+    ingestState.last_error = skipped ? `${skipped} NDR${skipped > 1 ? "s" : ""} skipped: bad data` : null;
   } catch (e) {
     ingestState.last_error = (e as Error).message;
     console.error("poll failed:", (e as Error).message);

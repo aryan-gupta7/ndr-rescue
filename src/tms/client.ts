@@ -47,6 +47,9 @@ interface CallOptions {
   priority?: Priority;
   /** Give up at this time (ms since epoch). Covers waiting for the limiter, retries and the request itself. */
   until?: number;
+  /** The shipment this must be about. A reply about another one is treated as a temporary fault. */
+  awb?: string;
+  once?: boolean;
 }
 
 const TIMEOUT_MS = 10_000;
@@ -70,12 +73,12 @@ export class TmsClient {
    */
   private async call<T>(method: "GET" | "POST", path: string, o: CallOptions = {}): Promise<T> {
     const deadline = o.until ?? Date.now() + 40_000;
-    const mayRetry = method === "GET" || !!o.idemKey;
+    const mayRetry = !o.once && (method === "GET" || !!o.idemKey);
     let last = new TmsError("TIMEOUT", "TMS did not answer in time", 0, true);
 
     for (let attempt = 0; attempt === 0 || mayRetry; attempt++) {
       if (Date.now() >= deadline || !(await this.limiter.acquire(o.priority ?? "chat", deadline))) break;
-      let waitMs = Math.min(this.backoffMs * 2 ** attempt, 8000) * (0.5 + Math.random() / 2);
+      let waitMs = this.backoff(attempt);
       try {
         const res = await fetch(this.baseUrl + path, {
           method,
@@ -89,9 +92,12 @@ export class TmsClient {
         });
         // Reading the body can also fail when the reply is cut off, so it stays inside the try.
         const text = await res.text();
-        if (res.ok) return JSON.parse(text) as T;
+        const reply = res.ok ? JSON.parse(text) : null;
         const err = parseError(text);
-        if (res.status === 429) {
+        if (reply && (!o.awb || reply.awb === o.awb)) return reply as T;
+        if (reply) {
+          last = new TmsError("WRONG_SHIPMENT", "The TMS answered about another shipment", res.status, true);
+        } else if (res.status === 429) {
           const retryAfter = Number(res.headers.get("retry-after")) || 5;
           this.limiter.pause(retryAfter * 1000);
           waitMs = 0; // the limiter does the waiting
@@ -109,6 +115,10 @@ export class TmsClient {
       if (waitMs) await sleep(Math.min(waitMs, Math.max(0, deadline - Date.now())));
     }
     throw last;
+  }
+
+  backoff(attempt: number) {
+    return Math.min(this.backoffMs * 2 ** attempt, 8000) * (0.5 + Math.random() / 2);
   }
 
   async *listNdrs(status: "open" | "closed" = "open"): AsyncGenerator<Ndr[]> {
@@ -129,15 +139,16 @@ export class TmsClient {
   }
 
   shipment(awb: string, priority: Priority = "chat", until?: number) {
-    return this.call<Shipment>("GET", `/v1/shipments/${encodeURIComponent(awb)}`, { priority, until });
+    return this.call<Shipment>("GET", `/v1/shipments/${encodeURIComponent(awb)}`, { priority, until, awb });
   }
 
   pincode(pin: string, until?: number) {
     return this.call<{ pincode: string; valid: boolean; serviceable: boolean }>("GET", `/v1/pincodes/${encodeURIComponent(pin)}`, { until });
   }
 
-  write(awb: string, action: string, body: unknown, idemKey: string, priority: Priority = "chat", until?: number) {
-    return this.call<Shipment>("POST", `/v1/shipments/${encodeURIComponent(awb)}/${action}`, { body, idemKey, priority, until });
+  /** `once` = no retry in here, because the caller reads the shipment again before each try. */
+  write(awb: string, action: string, body: unknown, idemKey: string, priority: Priority = "chat", until?: number, once = false) {
+    return this.call<Shipment>("POST", `/v1/shipments/${encodeURIComponent(awb)}/${action}`, { body, idemKey, priority, until, once });
   }
 
   registerWebhook(url: string) {
