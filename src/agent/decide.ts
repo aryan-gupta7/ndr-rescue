@@ -12,6 +12,7 @@ export interface Facts {
   line1: string;
   pincode: string;
   prepaidAllowed: boolean;
+  cod: number; // rupees due at the door, 0 when nothing is
 }
 export type PinCheck = "ok" | "bad_format" | "not_served" | null;
 
@@ -26,6 +27,8 @@ export interface Decision {
 }
 
 const CONFUSED_LIMIT = 3;
+/** Handovers the agent may take back when the customer returns with something it can use. */
+export const SOFT_HANDOVER = { silent: "No reply after one reminder", unclear: "Agent could not understand the customer", unconfirmed: "Customer did not confirm after several tries" };
 // Pincode prefixes of the pilot cities, to notice when a new pincode belongs to another city.
 // Three digits, because two cover whole regions (22 is Lucknow but also Varanasi). Anywhere else keeps the city on file.
 const PIN_CITY: Record<string, string> = { "110": "Delhi", "226": "Lucknow", "302": "Jaipur", "400": "Mumbai", "411": "Pune", "500": "Hyderabad", "560": "Bengaluru", "600": "Chennai", "641": "Coimbatore", "800": "Patna" };
@@ -64,24 +67,29 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
     return { state: s, replies: [t("opted_out")], action: { kind: "opt_out" }, end: "opt_out" };
   }
   if (r.human) return handover("Customer asked for a person");
+  if (r.needsDesk) return handover("Customer says it is paid, or wants to collect it");
   if (r.abuse && !actionable && !r.yes) {
     s.pending = null;
     return { ...out(t("abuse_close")), end: "abuse" };
   }
 
+  // Plain questions about the parcel or about us: answer, then carry on where we were.
+  const info = [r.askWho && t("about_me"), r.askOrder && t("about_item"), r.askOrder && f.cod > 0 && !s.prepaidDone && t("about_amount", { amount: String(f.cod) })].filter(Boolean).join(" ");
+
   // 2. A re-attempt is booked once. Any change after that is the desk's call.
   if (s.booked) {
     const { date, slot } = s.draft;
     const sameSlot = (r.dayOffset === null || istDate(r.dayOffset) === date) && (r.slot === null || r.slot === slot);
-    const wantsChange = saysAddress || r.addressWrong || !!r.cancel || r.no || (saysWhen && !sameSlot);
+    const wantsChange = saysAddress || r.addressWrong || !!r.cancel || r.no || r.dayRefused || (saysWhen && !sameSlot);
     if (wantsChange) return handover("Customer wants to change a booked delivery");
     if (r.priceAsk) return out(t("no_price_promise"));
     if (r.prepaid) return handover("Customer wants to pay online after booking");
+    if (info) return out(info);
     if (r.thanks || r.yes) return out(t("welcome"));
     return out(t("already_booked", { day: dayName(date!, lang), slot: slotName(slot!, lang) }));
   }
 
-  const lead = [r.priceAsk && t("no_price_promise"), cashOnly && t("prepaid_off")].filter(Boolean).join(" ");
+  const lead = [info, r.priceAsk && t("no_price_promise"), cashOnly && t("prepaid_off")].filter(Boolean).join(" ");
   if (r.priceAsk && !actionable && !s.pending) {
     s.asking = "choice";
     return out(lead);
@@ -92,6 +100,7 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
     const p = s.pending;
     const changesIt =
       (p.kind === "reattempt" && ((r.dayOffset !== null && istDate(r.dayOffset) !== p.date) || (r.slot !== null && r.slot !== p.slot))) ||
+      (p.kind === "reattempt" && r.dayRefused) ||
       (p.kind === "address" && ((r.line1 && r.line1 !== p.line1) || (r.landmark && r.landmark !== p.landmark) || (r.pincode && r.pincode !== p.pincode))) ||
       (p.kind !== "rto" && !!r.cancel) ||
       (p.kind === "rto" && (r.wantsDelivery || r.prepaid)) ||
@@ -129,9 +138,10 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
         if (p.kind === "rto") return out(lead, t("ask_when", { days: days() }));
         return out(lead, t("what_to_change"));
       }
-      if (++s.confused >= CONFUSED_LIMIT) return handover("Customer did not confirm after several tries");
+      if (!info && !r.hello && ++s.confused >= CONFUSED_LIMIT) return handover(SOFT_HANDOVER.unconfirmed);
       return out(lead, r.offTopic ? t("off_topic") : "", readBack(p));
     }
+    if (p.kind === "reattempt" && r.dayRefused) s.draft.date = undefined;
     s.pending = null; // something changed: work out the new plan and read it back again
   }
 
@@ -160,6 +170,7 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
 
   if ((needsAddress || r.addressWrong) && (addressStarted || r.addressWrong || saysWhen || r.wantsDelivery || r.yes)) return collectAddress();
 
+  if (r.dayRefused && !saysWhen) return collectWhen();
   if (s.draft.date || s.draft.slot || r.wantsDelivery || s.addressDone || s.prepaidDone) {
     if (!saysWhen && !r.wantsDelivery && !r.addressOk && s.asking === "when" && !r.yes) return confused();
     return collectWhen();
@@ -236,8 +247,9 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
     return propose({ kind: "reattempt", date, slot });
   }
   function confused(): Decision {
-    if (++s.confused >= CONFUSED_LIMIT) return handover("Agent could not understand the customer");
-    const first = r.offTopic ? t("off_topic") : r.yes || r.thanks ? "" : t("unclear");
+    const fine = !!info || r.hello;
+    if (!fine && ++s.confused >= CONFUSED_LIMIT) return handover(SOFT_HANDOVER.unclear);
+    const first = r.offTopic ? t("off_topic") : r.yes || r.thanks || fine ? "" : t("unclear");
     let ask: string;
     if (s.asking === "line1" || s.asking === "landmark" || s.asking === "pincode") ask = t(`ask_${s.asking}`);
     else if (s.asking === "choice" || (f.reason === "CUSTOMER_REFUSED" && !s.asking)) ask = t("which_one");

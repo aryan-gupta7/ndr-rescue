@@ -2,16 +2,27 @@ import { stripPhones } from "./rules.ts";
 
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.]+/g;
 
+const SPOKEN = "zero|one|two|three|four|five|six|seven|eight|nine|double|triple|shunya|ek|do|teen|char|chaar|paanch|panch|chhe|che|saat|aath|nau|शून्य|एक|दो|तीन|चार|पाँच|पांच|छह|छः|सात|आठ|नौ|பூஜ்யம்|ஒன்று|இரண்டு|மூன்று|நான்கு|ஐந்து|ஆறு|ஏழு|எட்டு|ஒன்பது";
+const SPOKEN_NUMBER = new RegExp(`(?<![\\p{L}\\p{M}])(?:(?:${SPOKEN})[\\s,-]+){3,}(?:${SPOKEN})(?![\\p{L}\\p{M}])`, "giu");
+const TIME = /^\d{1,2}(?:[ap]m|st|nd|rd|th|baje|bje|hrs?)$/i;
+// Capitalised words that carry meaning and are nobody's name.
+const PLAIN = new Set("i ok okay yes no stop cod upi rto otp sms kal aaj subah shaam dopahar today tomorrow morning afternoon evening sunday monday tuesday wednesday thursday friday saturday cancel return please".split(" "));
+
 /**
- * Removes personal data before text leaves our server. Fails closed: every number of
- * 3+ digits goes, not just the ones that look like phones or pincodes.
+ * Removes personal data before text leaves our server. Fails closed: every number of 3+ digits, every
+ * code that mixes letters and digits, and every capitalised word inside a sentence goes, known or not.
  * Messages that carry an address never reach this point (see understand.ts).
  */
 export function maskForLlm(text: string, customerName: string): string {
-  let t = stripPhones(text).replace(EMAIL, "[EMAIL]").replace(/\d[\d\s-]{1,}\d/g, "[NUM]");
+  let t = text.replace(EMAIL, "[EMAIL]").replace(/[\w.-]+\s?@\s?[\w-]+/g, "[ID]").replace(/[\w.]+(?:\s(?:dot|at)\s[\w.]+){2,}/gi, "[EMAIL]");
+  t = stripPhones(t).replace(SPOKEN_NUMBER, "[NUM]");
+  t = t.replace(/(?<![\p{L}\d[])(?=[A-Za-z\d/-]*\d)(?=[A-Za-z\d/-]*[A-Za-z])[A-Za-z\d][A-Za-z\d/-]*/gu, (m) => (TIME.test(m) ? m : "[CODE]"));
+  t = t.replace(/\d[\d\s.,/_-]*\d/g, (m) => (m.replace(/\D/g, "").length > 2 ? "[NUM]" : m));
   for (const part of customerName.split(/\s+/)) {
     if (part.length > 2) t = t.replace(new RegExp(`(?<!\\p{L})${part.replace(/[^\p{L}\p{M}]/gu, "")}(?![\\p{L}\\p{M}])`, "giu"), "[NAME]");
   }
+  // "Call my husband Ramesh": a capital inside a sentence is most likely a name. All-caps shouting is left alone.
+  if (/[a-z]/.test(t)) t = t.replace(/(?<=[\p{L}\p{M}\d,\]]\s+)(?<!\[)\b[A-Z][a-z]+\b/gu, (m) => (PLAIN.has(m.toLowerCase()) ? m : "[NAME]"));
   return t;
 }
 

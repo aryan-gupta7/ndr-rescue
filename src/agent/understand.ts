@@ -32,7 +32,7 @@ export async function understand(text: string, state: State, c: { customerName: 
   return {
     // Safety flags count if either reader saw them. Everything else is the LLM's reading, read back to the customer before we act.
     // A yes triggers a write, so the model cannot give one alone: the rules must find no "no" and no doubt in the text.
-    reading: { ...r.reading, yes: r.reading.yes && !rules.no && !rules.doubt, doubt: rules.doubt, plainYes: rules.plainYes, familyOrdered: rules.familyOrdered, optOut: r.reading.optOut || rules.optOut, priceAsk: r.reading.priceAsk || rules.priceAsk, lang: rules.lang === "hi" || rules.lang === "ta" ? rules.lang : (r.reading.lang ?? rules.lang) },
+    reading: { ...r.reading, yes: r.reading.yes && !rules.no && !rules.doubt, doubt: rules.doubt, plainYes: rules.plainYes, familyOrdered: rules.familyOrdered, hello: rules.hello, askOrder: rules.askOrder, askWho: rules.askWho, needsDesk: rules.needsDesk, dayRefused: rules.dayRefused && r.reading.dayOffset === null, optOut: r.reading.optOut || rules.optOut, priceAsk: r.reading.priceAsk || rules.priceAsk, lang: rules.lang === "hi" || rules.lang === "ta" ? rules.lang : (r.reading.lang ?? rules.lang) },
     by: "llm",
     costInr: r.costInr,
   };

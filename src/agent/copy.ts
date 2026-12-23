@@ -205,6 +205,24 @@ const T = {
     hinglish: "Aap online pay karenge, ya hum cash ke liye dobara aayein?",
     ta: "ஆன்லைனில் செலுத்துகிறீர்களா, அல்லது பணம் வாங்க மீண்டும் வரலாமா?",
   },
+  about_item: {
+    en: "It is your {item} from {brand}.",
+    hi: "यह {brand} से आपका {item} है।",
+    hinglish: "Yeh {brand} se aapka {item} hai.",
+    ta: "இது {brand} இலிருந்து உங்கள் {item}.",
+  },
+  about_amount: {
+    en: "₹{amount} is due on delivery.",
+    hi: "डिलीवरी पर ₹{amount} देने हैं।",
+    hinglish: "Delivery par ₹{amount} dene hain.",
+    ta: "டெலிவரியின் போது ₹{amount} செலுத்த வேண்டும்.",
+  },
+  about_me: {
+    en: "I'm the automated delivery assistant for {brand}. Your number came with the order.",
+    hi: "मैं {brand} का ऑटोमेटेड डिलीवरी असिस्टेंट हूँ। आपका नंबर ऑर्डर के साथ मिला था।",
+    hinglish: "Main {brand} ka automated delivery assistant hoon. Aapka number order ke saath mila tha.",
+    ta: "நான் {brand} இன் தானியங்கி டெலிவரி உதவியாளர். உங்கள் எண் ஆர்டருடன் வந்தது.",
+  },
   off_topic: {
     en: "I can only help with this delivery.",
     hi: "मैं सिर्फ़ इस डिलीवरी में मदद कर सकता हूँ।",

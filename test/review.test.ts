@@ -9,6 +9,8 @@ import { closeDb, one } from "../src/db.ts";
 import { chaseSilent, giveBack, handleMessage, retryWrites, send } from "../src/orchestrator.ts";
 import { TmsClient, TmsError } from "../src/tms/client.ts";
 import { RateLimiter } from "../src/tms/limiter.ts";
+import { maskForLlm } from "../src/agent/mask.ts";
+import { readByRules } from "../src/agent/rules.ts";
 import { tmsFor } from "../src/tenants.ts";
 import { MONDAY, world } from "./setup.ts";
 
@@ -141,3 +143,95 @@ test("what the LLM is sent, and what it may decide", async () => {
     llm.close();
   }
 });
+
+// ---- Second review: agent and safety ------------------------------------------------------------
+
+for (const t of ["please don't return it! i want it", "order cancel mat karna, mujhe chahiye", "ரத்து செய்ய வேண்டாம், எனக்கு வேணும்", "who said cancel? I never said return it, bring my order tomorrow morning", "Maine mana nahi kiya tha, mujhe chahiye, kal shaam bhejo"])
+  test(`"${t}" then yes never returns the parcel`, async () => {
+    const c = await w.chat({ reason_code: "CUSTOMER_REFUSED" });
+    await talk(c.id, t, "yes");
+    assert.equal(w.writes(c.awb, "rto").length, 0);
+  });
+
+for (const t of ["I don't want these messages", "mujhe ye msgs nahi chahiye", "enakku indha message vendam", "मुझे परेशान मत करो, दोबारा संपर्क मत करना", "take me off this list"])
+  test(`"${t}" is an opt-out`, async () => {
+    const c = await w.chat();
+    await talk(c.id, t);
+    assert.equal((await conv(c.id)).status, "opted_out");
+    assert.deepEqual(await talk(c.id, "yes"), []);
+  });
+
+for (const t of ["is 5pm ok?", "ek min ruk, sahi se dekh leta hu", "I said yes to nothing yet", "yes but not after 6", "haan par pehle call karna"])
+  test(`"${t}" is not consent`, async () => {
+    const c = await w.chat();
+    await talk(c.id, "tomorrow evening", t);
+    assert.equal(w.writes(c.awb).length, 0);
+  });
+
+for (const t of ["haanji", "kyun nahi, bilkul"])
+  test(`"${t}" is a yes`, async () => {
+    const c = await w.chat();
+    await talk(c.id, "tomorrow evening", t);
+    assert.equal(w.writes(c.awb).length, 1);
+  });
+
+for (const [t, day, slot] of [
+  ["tomorrow before noon", 1, "morning"], ["not tomorrow, the day after. evening", 2, "evening"], ["naalaiku vendam, saturday maalai", 5, "evening"],
+  ["Three days from now, evening", 3, "evening"], ["நாளை சாயந்திரம்", 1, "evening"], ["tomorrow after 5", 1, "evening"], ["kal subah office hai, kal shaam kar do", 1, "evening"],
+] as const)
+  test(`"${t}" is read as day +${day}, ${slot}`, () => {
+    const r = readByRules(t);
+    assert.deepEqual([r.dayOffset, r.slot], [day, slot]);
+  });
+
+test("a plain question is answered and does not count as confusion", async () => {
+  const c = await w.chat({ cod_amount: 749 });
+  assert.match((await talk(c.id, "how much do I pay?"))[0]!, /749/);
+  await talk(c.id, "हैलो", "कौन सा सामान है ये?", "कितने पैसे देने हैं?");
+  assert.equal((await conv(c.id)).status, "open");
+  await talk(c.id, "परसों सुबह", "हाँ");
+  assert.equal(w.writes(c.awb, "reattempt").length, 1);
+});
+
+test("the agent takes back an unclear chat when the customer gives a slot", async () => {
+  const c = await w.chat();
+  await talk(c.id, "asdf", "qwer", "zxcv");
+  assert.equal((await conv(c.id)).status, "needs_ops");
+  assert.deepEqual(await talk(c.id, "hmm"), []);
+  await talk(c.id, "tomorrow evening", "yes");
+  assert.equal((await conv(c.id)).status, "rescued");
+});
+
+test("a chat the customer asked a person for stays with the desk", async () => {
+  const c = await w.chat();
+  assert.deepEqual(await talk(c.id, "I want to talk to a human", "tomorrow evening"), []);
+  assert.equal((await conv(c.id)).status, "needs_ops");
+});
+
+test("already paid goes to the desk, not to another payment link", async () => {
+  const c = await w.chat({ reason_code: "COD_NOT_READY" });
+  await talk(c.id, "I already paid online!!");
+  assert.equal((await conv(c.id)).status, "needs_ops");
+});
+
+test("ruling out the booked day goes to the desk", async () => {
+  const c = await w.chat();
+  await talk(c.id, "tomorrow morning", "yes", "I won't be home tomorrow");
+  assert.equal((await conv(c.id)).status, "needs_ops");
+});
+
+test("talk is not saved as the street", () => {
+  assert.equal(readByRules("कल शाम को गार्ड को बोल दूँगा", "line1").line1, null);
+  assert.equal(readByRules("Idiots cant read an address!! Its Door 19, Third Floor, Lake Road", "line1").line1, "Door 19, Third Floor, Lake Road");
+});
+
+test("the LLM gets no payment id, spelled-out phone, code or other person's name", () => {
+  const out = maskForLlm("call my husband Ramesh on nine eight seven six five four three two one zero or 98.76.54.32.10, pay ashaverma91@okaxis, pan ABCDE1234F, asha dot verma at gmail dot com, flat C-14", "Asha Verma");
+  assert.doesNotMatch(out, /Ramesh|nine|\d{2}|okaxis|ABCDE|gmail|verma|C-14/i);
+  assert.equal(maskForLlm("can you come at 5pm on Monday", "Asha Verma"), "can you come at 5pm on Monday");
+});
+
+for (const t of ["your full refund is approved", "is it fun sized?", "Shital here, further details please"])
+  test(`"${t}" is not abuse`, () => assert.ok(!readByRules(t).abuse));
+for (const t of ["f*** you and your shitty company", "fuck off", "हरामखोर कुत्ते कहीं के", "neenga ellam waste, thirudanga"])
+  test(`"${t}" is abuse`, () => assert.ok(readByRules(t).abuse));

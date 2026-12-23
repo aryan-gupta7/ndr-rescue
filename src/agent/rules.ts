@@ -15,7 +15,7 @@ const BARE_STOP = /^[\s"'*.!]*(?:stop|stop+|स्टॉप|நிறுத்�
 const WEAK_STOP = /^[\s"'*.!]*(?:please |pls )?(?:stop (?:it|this|karo|kar do|pannunga)|band karo|bandh karo|बंद करो|बंद कीजिए|நிறுத்துங்க)[\s"'*.!]*$/iu;
 
 const ABUSE = re(
-  "idiots?|useless|stupid|go to hell|fools?|bloody|bastards?|fuck\\w*|shit|bullshit|scam(?:mers?)?|worst (?:company|service)|shut up|get lost|rubbish|pathetic|moron\\w*|bekaa?r|pagal|dimaa?g mat|bakwaa?s|chutiy\\w*|madarch\\w*|bhench\\w*|behench\\w*|harami|kamin[ae]|gadh[ae]|saal[ae]|bewa?kuf|bevkoof|stop wasting|wasting my time|baar baar message|f[*u@#]+c?k?\\w*|sh[*i]t\\w*|haram\\w*|kutt[ea]|thirud\\w*|ellam waste|naasama\\w*|ghatiya|bhaad (?:me|mein)|nikamm[ae]|waste fellows?|muttal|loosu|payanatravar\\w*",
+  "idiots?|useless|stupid|go to hell|fools?|bloody|bastards?|fuck\\w*|shit|bullshit|scam(?:mers?)?|worst (?:company|service)|shut up|get lost|rubbish|pathetic|moron\\w*|bekaa?r|pagal|dimaa?g mat|bakwaa?s|chutiy\\w*|madarch\\w*|bhench\\w*|behench\\w*|harami|kamin[ae]|gadh[ae]|saal[ae]|bewa?kuf|bevkoof|stop wasting|wasting my time|baar baar message|fu+c?k\\w*|f[*@#]+\\w*|sh[*i]t(?:ty|s)?|haram\\w*|kutt[ea]|thirud\\w*|ellam waste|naasama\\w*|ghatiya|bhaad (?:me|mein)|nikamm[ae]|waste fellows?|muttal|loosu|payanatravar\\w*",
   "हराम|कुत्त|घटिया|निकम्म|भाड़ में|बेकार|पागल|परेशान मत|दिमाग मत|बकवास|मूर्ख|गधे|कमीन|हरामी|साले|बेवकूफ|பயனற்ற|தொல்லை|முட்டா|நாசமா|திருட|மோசமான|லூசு",
 );
 const HUMAN = re(
@@ -32,7 +32,7 @@ const NOT_WANTED = re(
 );
 /** "Don't cancel", "wapas mat bhejo": the opposite of a cancellation. */
 const DONT_CANCEL = re(
-  "(?:don'?t|dont|do not|never|not|no need to|please don'?t) (?:want to )?(?:cancel|return|send (?:it )?back|take it back)\\w*|(?:cancel|return|wapas|wapis) (?:mat|na|nahi|nahin|nhi)(?: \\w+)?|(?:cancel|return) (?:pannaa?dh?[ei]enga|panna vend?aam|vend?aam)",
+  "who (?:said|asked)(?: to)? (?:cancel|return)|(?:never|didn'?t|did not) (?:said?|ask(?:ed)?)(?: to| for)?(?: a)? (?:cancel|return)\\w*|(?:don'?t|dont|do not|never|not|no need to|please don'?t) (?:want to )?(?:cancel|return|send (?:it )?back|take it back)\\w*|(?:cancel|return|wapas|wapis) (?:mat|na|nahi|nahin|nhi)(?: \\w+)?|(?:cancel|return) (?:pannaa?dh?[ei]enga|panna vend?aam|vend?aam)",
   "(?:रद्द|कैंसिल|वापस) (?:मत|न|ना|नहीं)|(?:ரத்து|கேன்சல்|திருப்பி)[^.!?]{0,12}(?:வேண்டாம்|செய்யாதீ|பண்ணாதீ|அனுப்பாதீ)",
 );
 // Clear even when a day or slot is mentioned. "Not evening, come in the morning" is not a cancellation.
@@ -81,7 +81,7 @@ const ADDRESS_OK = re(
 );
 
 const YES = re(
-  "yes|yess+|haan ?ji|hanji|shi|kyun nahi|kyu nahi|why not|y|yp|hn|hmm? ok|all good|looks good|adhu ?dh?aan|adhaan|yehi|yahi|wahi|kar do|kardo|yeah|yep|yup|ya|yea|ok|okay|okey|k|kk|sure|correct|right|confirm(?:ed)?|done|fine|go ahead|perfect|haan?|ha(?! ?ha)|han|haa|ji|sahi|theek|thik|thk|bilkul|pakka|aama|aamaa|aam|amaam|seri|sari|sarі|kandippa",
+  "yes|yess+|that(?:'?s| is) (?:right|correct|fine|ok|okay|perfect)|haan ?ji|hanji|shi|kyun nahi|kyu nahi|why not|y|yp|hn|hmm? ok|all good|looks good|adhu ?dh?aan|adhaan|yehi|yahi|wahi|kar do|kardo|yeah|yep|yup|ya|yea|ok|okay|okey|k|kk|sure|correct|right|confirm(?:ed)?|done|fine|go ahead|perfect|haan?|ha(?! ?ha)|han|haa|ji|sahi|theek|thik|thk|bilkul|pakka|aama|aamaa|aam|amaam|seri|sari|sarі|kandippa",
   "हाँ|हां|हा(?![\\p{L}\\p{M}])|जी|यही|सही|ठीक|बिल्कुल|ओके|पक्का|ஆமாம்|ஆம்|ஆமா|சரி|ஓகே|👍|👌|✅",
 );
 /** Not a yes, even when it contains "ok" or "sure". Nothing is written on a maybe. */

@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { afterWrite, decide, opening, resume, type Facts, type PinCheck } from "./agent/decide.ts";
+import { afterWrite, decide, opening, resume, SOFT_HANDOVER, type Facts, type PinCheck } from "./agent/decide.ts";
 import { say } from "./agent/copy.ts";
 import { newState, LANGS, type Action, type Lang, type State } from "./agent/types.ts";
 import { understand } from "./agent/understand.ts";
@@ -75,7 +75,7 @@ export async function send(c: Row, sender: "agent" | "ops", text: string, final 
   return text;
 }
 
-const facts = (c: Row): Facts => ({ reason: c.reason_code, remark: c.courier_remark, brand: brandFor(c.brand).displayName, item: c.item, city: c.city, line1: c.line1, pincode: c.pincode, prepaidAllowed: brandFor(c.brand).prepaid });
+const facts = (c: Row): Facts => ({ reason: c.reason_code, remark: c.courier_remark, brand: brandFor(c.brand).displayName, item: c.item, city: c.city, line1: c.line1, pincode: c.pincode, prepaidAllowed: brandFor(c.brand).prepaid, cod: Number(c.cod_amount) });
 
 export async function openConversation(id: string): Promise<string[]> {
   const c = await load(id);
@@ -112,7 +112,7 @@ async function handle(id: string, text: string, clientId: string | null): Promis
   if (!saved) return [];
   await one("update conversations set last_message_at=$2, first_reply_at=coalesce(first_reply_at,$2), waiting_since=null where id=$1", [id, now()]);
   if (await hasOptedOut(c)) return [];
-  const deskHasIt = c.controlled_by === "ops" || c.status === "needs_ops";
+  let deskHasIt = c.controlled_by === "ops" || c.status === "needs_ops";
 
   const state = c.state as State;
   const { reading, by, costInr } = await understand(text, state, { customerName: c.customer_name, reason: c.reason_code, localOnly: deskHasIt });
@@ -121,6 +121,15 @@ async function handle(id: string, text: string, clientId: string | null): Promis
     if (lang !== c.lang) await logEvent(id, "agent", "language_changed", `${c.lang} to ${lang}`);
     await one("update conversations set lang=$2, llm_cost_inr=llm_cost_inr+$3 where id=$1", [id, lang, costInr]);
     c = await load(id);
+  }
+
+  // Nobody at the desk has picked this up yet and the customer is back with something we can use: carry on.
+  const usable = !reading.human && !reading.abuse && (reading.dayOffset !== null || reading.slot !== null || !!reading.line1 || !!reading.landmark || !!reading.pincode || reading.wantsDelivery || reading.prepaid || !!reading.cancel);
+  if (deskHasIt && usable && c.controlled_by === "agent" && Object.values(SOFT_HANDOVER).includes(c.attention_reason)) {
+    deskHasIt = false;
+    state.confused = 0;
+    await setStatus(id, "open", null);
+    await logEvent(id, "agent", "taken_back", "Customer returned with an answer");
   }
 
   // The desk has this chat, so the agent stays quiet. STOP still works.
@@ -302,7 +311,7 @@ export async function chaseSilent() {
         await send(c, "agent", say("reminder", c.lang, { brand: brand.displayName, item: c.item }));
       } else if (c.waiting_since <= ago(brand.handoverAfterMin)) {
         if (!c.first_reply_at) await one("update conversations set outcome='no_reply' where id=$1", [id]);
-        await toOps(id, "No reply after one reminder");
+        await toOps(id, SOFT_HANDOVER.silent);
       }
     });
   }
