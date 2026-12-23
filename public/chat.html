@@ -9,17 +9,23 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/style.css">
   <script type="module" src="/static/chat.js"></script>
+  <script type="module" src="/static/voice.js"></script>
 </head>
 <body class="chat-page">
   <header class="chat-head">
     <h1 id="brand">Delivery chat</h1>
     <p id="shipment">Loading...</p>
+    <button type="button" id="call-start" hidden></button>
   </header>
   <main id="messages" class="messages" role="log" aria-label="Messages" tabindex="0"></main>
   <footer class="chat-foot">
     <p id="typing" class="typing" role="status"></p>
     <p id="note" role="alert" hidden></p>
     <p id="closed" class="closed" role="status" hidden></p>
+    <div id="call" class="call" hidden>
+      <p id="call-status" role="status"></p>
+      <button type="button" id="call-end"></button>
+    </div>
     <form id="form" class="composer">
       <label for="text" class="sr-only" id="text-label">Your message</label>
       <textarea id="text" rows="1" maxlength="1000" required disabled></textarea>

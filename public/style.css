@@ -81,6 +81,9 @@ label > * { color: var(--text); font-size: 14px; }
 .chat-head { padding: 10px 16px; background: var(--accent); color: #fff; }
 .chat-head p { font-size: 13px; overflow-wrap: anywhere; }
 .chat-page .messages { flex: 1; }
+#call-start { margin-top: 8px; }
+.call { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding: 8px 12px; color: var(--accent); background: var(--accent-soft); }
+.call p { flex: 1; cursor: pointer; overflow-wrap: anywhere; }
 .chat-foot { display: grid; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--panel); }
 .chat-foot textarea, .chat-foot button { padding: 9px 12px; font-size: 16px; }
 .typing:empty { display: none; }

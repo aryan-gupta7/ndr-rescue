@@ -27,6 +27,7 @@ function render(next) {
   $('closed').textContent = chat.opted_out ? words.optedOut : '';
   $('closed').hidden = !chat.opted_out;
   renderMessages($('messages'), chat.messages, 'customer');
+  document.dispatchEvent(new CustomEvent('chat', { detail: chat })); // for voice.js
 }
 
 function showLoadError(err) {
