@@ -156,7 +156,10 @@ async function handle(id: string, text: string, clientId: string | null): Promis
   }
 
   // A confirmed write is still on its way to the TMS. Don't start a second one.
-  if (!reading.optOut && !reading.human && (await writeInFlight(id))) return keep(await send(c, "agent", say("write_delayed", lang)));
+  if (!reading.optOut && !reading.human && (await writeInFlight(id))) {
+    if (reading.no || reading.cancel || reading.dayRefused || reading.dayOffset !== null || reading.slot) await saveState(id, { ...state, changedMind: true });
+    return keep(await send(c, "agent", say("write_delayed", lang)));
+  }
 
   const f = facts(c);
   const pin = await checkPincode(c, reading.pincode);
@@ -222,6 +225,7 @@ async function finish(c: Row, s: State, action: Action, lang: Lang, result: Writ
     const text = afterWrite(s, action, facts(c), lang, result.shipment?.payment_link ?? "");
     await saveState(c.id, s);
     await applyOutcome(c.id, action);
+    if (s.changedMind) await toOps(c.id, "Customer may have changed their mind while the TMS was slow");
     return send(c, "agent", text);
   }
   if (result.status === "pending") return send(c, "agent", say("write_delayed", lang));

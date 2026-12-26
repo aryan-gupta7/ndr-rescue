@@ -86,3 +86,44 @@ test("names at the start of a sentence or in capitals are masked", () => {
   for (const t of ["Ramesh will collect it, come tomorrow", "Yes. Ramesh will be there", "CALL MY HUSBAND RAMESH TOMORROW"]) assert.doesNotMatch(maskForLlm(t, "Asha V"), /ramesh/i, t);
   assert.equal(maskForLlm("Someone will be home tomorrow", "Asha V"), "Someone will be home tomorrow");
 });
+
+test("a second mention is not a request: 'why return, I never said that', 'a fresh piece'", () => {
+  const p = { kind: "rto", reason: "Customer no longer wants it" };
+  for (const t of ["wapas kyun, maine aisa nahi bola", "I want something else, not this one", "agar exchange nahi ho sakta to return kar dena"]) assert.equal(answer(p, t, { cancel: "not_wanted", no: true }), undefined, t);
+  assert.ok(readByRules("I want a fresh piece, not this one").needsDesk);
+  assert.equal(answer(p, "हाँ कैंसल कर दो", { cancel: "not_wanted", yes: true })?.kind, "rto");
+});
+
+test("someone else sent it back: that is a delivery, not a return", () => {
+  const r = both("maine mana nahi kiya, guard ne wapas bhej diya tha. monday shaam ko bhejo", { cancel: "not_ordered", wantsDelivery: true, dayOffset: 0, slot: "evening" });
+  assert.deepEqual([r.cancel, r.slot], [null, "evening"]);
+});
+
+test("no messages at night is not STOP, no messages is", () => {
+  for (const t of ["raat ko message mat bhejna, din mein bhejo", "I don't want your messages to come so late at night, but do send it monday evening", "bar bar msg mat karo, bas parcel de do"]) {
+    const r = both(t, { optOut: true });
+    assert.deepEqual([r.optOut, r.softStop], [false, true], t);
+  }
+  for (const t of ["STOP kar do ye sab message, nahi chahiye koi msg", "don't send me any more messages", "message mat bhejo"]) assert.ok(readByRules(t).optOut, t);
+});
+
+test("not tomorrow, the day after: the model's day counts", () => {
+  assert.equal(both("நாளைக்கு முடியாது அதுக்கு மறுநாள் சாயங்காலம்", { wantsDelivery: true, dayOffset: 2, slot: "evening" }).dayOffset, 2);
+  assert.equal(both("abhi gaon mein hoon buddhwar raat ko lautunga to uske agle din dopahar", { wantsDelivery: true, dayOffset: 3, slot: "afternoon" }).dayOffset, 3);
+});
+
+test("a corrected pincode or number does not overwrite the street", () => {
+  assert.deepEqual(readByRules("oh ek 7 zyada ho gaya, 302017", "pincode").line1, null);
+  assert.equal(readByRules("makan number chhut gaya tha 2/31, Vineet Khand, Gomti Nagar, pin 226010").line1, "2/31, Vineet Khand, Gomti Nagar");
+  assert.equal(amendLine("Row House 6, Kumar Pebble Park", "No wait, is it row house 6? yes yes it is 6. Correct"), "Row House 6, Kumar Pebble Park");
+  assert.equal(amendLine("Quarter 14C, Railway Colony, Khagaul", "Quarter 14B, Railway Colony, Khagaul"), "Quarter 14B, Railway Colony, Khagaul");
+  assert.equal(readByRules("Old No 12 New No 27, Vasan Street, T Nagar").line1, "Old No 12 New No 27, Vasan Street, T Nagar");
+});
+
+test("names and places in small letters or Hindi script are masked", () => {
+  for (const t of ["deliver at my sister priya's place in andheri east", "my husband rakesh will take it", "मेरे पति राजेश को दे देना", "i stay in whitefield come there tomorrow", "என் கணவர் குமார் கிட்ட குடுங்க"])
+    assert.doesNotMatch(maskForLlm(t, "Asha V"), /priya|andheri|rakesh|राजेश|whitefield|குமார்/i, t);
+  assert.equal(maskForLlm("my husband will be home tomorrow", "Asha V"), "my husband will be home tomorrow");
+});
+
+test("asking for a person in Tamil is not a landmark", () => assert.ok(readByRules("yaaravadhu manushan kitta pesanum").human && !readByRules("yaaravadhu manushan kitta pesanum").landmark));

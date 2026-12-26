@@ -89,7 +89,7 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
     return out(t("already_booked", { day: dayName(date!, lang), slot: slotName(slot!, lang) }));
   }
 
-  const lead = [info, r.priceAsk && t("no_price_promise"), cashOnly && t("prepaid_off")].filter(Boolean).join(" ");
+  const lead = [r.softStop && t("how_to_stop"), info, r.priceAsk && t("no_price_promise"), cashOnly && t("prepaid_off")].filter(Boolean).join(" ");
   if (r.priceAsk && !actionable && !s.pending) {
     s.asking = "choice";
     return out(lead);

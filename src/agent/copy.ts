@@ -247,6 +247,12 @@ const T = {
     hinglish: "Ab aapko is baare mein hamari taraf se koi message nahi aayega. Dhanyavaad.",
     ta: "இனி இது பற்றி எங்களிடமிருந்து செய்திகள் வராது. நன்றி.",
   },
+  how_to_stop: {
+    en: "If you want no more messages from us, reply STOP.",
+    hi: "अगर आप हमारे मैसेज बिल्कुल नहीं चाहते, तो STOP लिखें।",
+    hinglish: "Agar aap hamare messages bilkul nahi chahte, toh STOP likhein.",
+    ta: "எங்கள் செய்திகளே வேண்டாம் என்றால் STOP என்று அனுப்புங்கள்.",
+  },
   handover: {
     en: "I'm passing this to our support team. They will reply to you here.",
     hi: "मैं यह हमारी सपोर्ट टीम को दे रहा हूँ। वे आपको यहीं जवाब देंगे।",

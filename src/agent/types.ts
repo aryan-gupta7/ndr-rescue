@@ -7,6 +7,7 @@ export const LANGS: Lang[] = ["en", "hi", "hinglish", "ta"];
 export interface Reading {
   lang: Lang | null; // null = too short to tell, keep the current language
   optOut: boolean;
+  softStop: boolean; // wants fewer messages, or at other times, but still wants the parcel
   abuse: boolean;
   human: boolean;
   yes: boolean;
@@ -38,7 +39,7 @@ export interface Reading {
 }
 
 export const emptyReading = (): Reading => ({
-  lang: null, optOut: false, abuse: false, human: false, yes: false, no: false, wantsDelivery: false, cancel: null,
+  lang: null, optOut: false, softStop: false, abuse: false, human: false, yes: false, no: false, wantsDelivery: false, cancel: null,
   prepaid: false, priceAsk: false, offTopic: false, thanks: false, hello: false, askOrder: false, askWho: false, needsDesk: false, dayRefused: false, manyDays: false, manySlots: false, cancelSure: false, doubt: false, plainYes: false, familyOrdered: false, addressWrong: false, addressOk: false,
   dayOffset: null, slot: null, line1: null, landmark: null, pincode: null,
 });
@@ -61,6 +62,7 @@ export interface State {
   prepaidDone: boolean;
   booked: boolean;
   llmCalls?: number; // model calls spent on this chat
+  changedMind?: boolean; // said something else while the booking was still being saved
   confused: number; // messages in a row we could not use
 }
 

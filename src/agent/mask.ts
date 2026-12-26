@@ -10,6 +10,9 @@ const PLAIN = new Set("i ok okay yes no stop cod upi rto otp sms kal aaj subah s
 
 const NOT_NAMES = new Set("he she it this that who someone somebody everyone nobody we you they there home delivery parcel order address courier payment cash online money bhai bhaiya sir madam evening ghar koi woh wo ye yeh main maine mujhe aap tum hum isko usko day time noon night parso shift office work wife husband brother sister son daughter mother father mom dad maid guard neighbour neighbor watchman".split(" "));
 
+const KIN = /((?<![\p{L}\p{M}])(?:(?:my|mera|mere|meri|en|मेरा|मेरे|मेरी|என்) (?:husband|wife|brother|sister|son|daughter|friend|father|mother|bhai|behen|pati|biwi|beta|beti|पति|पत्नी|भाई|बहन|बेटा|बेटी|கணவர்|மனைவி|தம்பி|அண்ணன்|அக்கா|தங்கை)|(?:my |his |her |mera |मेरा |உன் |என் )?(?:name is|naam|नाम|பெயர்))\s+)([\p{L}\p{M}]+)/giu;
+const KIN_NEXT = /^(?:is|will|was|has|had|can|said|says|told|ordered|did|may|at|in|on|to|and|or|who|s|s place|there|here|alone|not|also|only|ko|se|ne|ka|ke|ki|kal|aaj|bhi|hi|hai|hain|tha|thi|nahi|nahin|lega|legi|le|aa|rahega|rahegi|rahenge|hoga|hogi|to|toh|par|pe|mein|me|kitta|irukk\w*|irupp\w*|vaang\w*|dhan|dhaan|innaikku|naalaikku|को|से|ने|का|के|की|कल|आज|भी|ही|है|हैं|था|थी|नहीं|लेगा|लेंगे|घर|रहेगा|रहेंगे|रहेंगी|होगा|होंगे|இல்ல.*|இருக்க.*|இருப்ப.*|வாங்க.*|கிட்ட|நாளை.*|இன்ன.*|தான்|வீட்ட.*)$/iu;
+
 /**
  * Removes personal data before text leaves our server. Fails closed: every number of 3+ digits, every
  * code that mixes letters and digits, and every capitalised word inside a sentence goes, known or not.
@@ -25,6 +28,10 @@ export function maskForLlm(text: string, customerName: string): string {
   }
   // "Call my husband Ramesh": a capital inside a sentence is most likely a name. All-caps shouting is left alone.
   if (/[a-z]/.test(t)) t = t.replace(/(?<=[\p{L}\p{M}\d,\]]\s+)(?<!\[)\b[A-Z][a-z]+\b/gu, (m) => (PLAIN.has(m.toLowerCase()) ? m : "[NAME]"));
+  // The word after "my husband", "my sister", "name is", unless it is an everyday word.
+  t = t.replace(KIN, (m, who: string, n: string) => (KIN_NEXT.test(n) || PLAIN.has(n.toLowerCase()) || NOT_NAMES.has(n.toLowerCase()) ? m : `${who} [NAME]`));
+  // "andheri east", "in whitefield there": the place, not the side of town.
+  t = t.replace(/(?<!\p{L})\p{L}{4,}(?=\s+(?:east|west)(?!\p{L}))/giu, "[PLACE]").replace(/((?:stay|live|staying|living|shifted) (?:in|at|to)|(?:rehta|rehti|rehte) hoon) (?:\p{L}+\s?){1,3}?(?=\s|$)/giu, "$1 [PLACE] ");
   // Sentence starts and capitals: "Ramesh will collect it", "MY HUSBAND RAMESH".
   t = t.replace(/(?:^|[.!?]\s+)([A-Z][\p{L}]+)(?=\s+(?:will|is|can|has|and|ko|se|ka|ke|ji|bhai|sir|kitta)\b)/gu, (m, n) => (PLAIN.has(n.toLowerCase()) || NOT_NAMES.has(n.toLowerCase()) ? m : m.replace(n, "[NAME]")));
   t = t.replace(new RegExp(`\\b((?:my|mera|mere|meri|en) (?:husband|wife|brother|sister|son|daughter|friend|father|mother|bhai|pati|biwi)) (?!will\\b|is\\b|ko\\b|se\\b|has\\b|ordered\\b)([A-Z]\\p{L}+)`, "giu"), (m, who, n) => (/^\p{Lu}/u.test(n) && !PLAIN.has(n.toLowerCase()) ? `${who} [NAME]` : m));

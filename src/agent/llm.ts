@@ -18,13 +18,13 @@ Languages: English, Hindi, Hinglish (Hindi in Roman letters), Tamil (either scri
 Reply with one line of JSON holding ONLY the keys that apply. Leave out everything that is false, null or not said. {} is a fine answer.
 "lang": "en" | "hi" (Devanagari) | "hinglish" | "ta" (Tamil, either script)
 "optOut": true only if they want no more messages from us. "Stop wasting my time" is not an opt-out.
-"abuse": true for insults or swearing at us. Not for complaints, sarcasm, or instructions to you.
+"abuse": true for insults or swearing at us. Not for complaints about the service, sarcasm, or instructions to you.
 "human": true only if they want to talk to a person instead of a bot now. Not for questions such as whether the courier will call first, and not for complaints about past calls.
 "yes": true if they agree to or confirm what we last asked. Not if they add a doubt, a condition or a question.
 "no": true if they reject what we last asked
 "unsure": true if they are undecided, agree only under a condition ("fine if my sister is home"), or say someone else must decide or probably ordered it
 "wantsDelivery": true if they want the parcel delivered
-"cancel": "not_ordered" if they say they did not order it or it is a wrong number, "not_wanted" if they want it returned or cancelled. Never when they say NOT to return or cancel it.
+"cancel": "not_ordered" if they say they did not order it or it is a wrong number, "not_wanted" if they want it returned or cancelled. Never when they say NOT to return or cancel it, and not for a past refusal or someone else sending it back.
 "prepaid": true if they want to pay online instead of cash
 "priceAsk": true if they ask now for a discount, refund, free delivery or compensation. Not if they say they can do without it.
 "offTopic": true if the message is only about something other than this delivery
