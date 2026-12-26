@@ -42,12 +42,13 @@ if (config.llm.cacheFile && existsSync(config.llm.cacheFile)) for (const l of re
 /** Token use since start-up, and today's use against the daily limit. */
 export const llmUsage = { calls: 0, cacheHits: 0, failures: 0, tokensIn: 0, tokensOut: 0, day: "", today: 0 };
 let pausedUntil = 0;
+let failing = false; // the last call did not work
 
 /** For /healthz and the console, so a switched-off model does not go unnoticed. */
-export function llmState(): "off" | "on" | "paused: daily limit" | "paused: provider refused" {
+export function llmState(): "off" | "on" | "paused: daily limit" | "failing" {
   if (!llmEnabled()) return "off";
   if (llmUsage.day === istDate() && llmUsage.today >= config.llm.dailyTokens) return "paused: daily limit";
-  return Date.now() < pausedUntil ? "paused: provider refused" : "on";
+  return failing ? "failing" : "on"; // stays until a call works again
 }
 /** The day's count is kept in the database, so a restart does not reset the limit. */
 export const restoreLlmUse = (day: string, tokens: number) => void Object.assign(llmUsage, { day, today: tokens });
@@ -78,6 +79,7 @@ export async function readByLlm(masked: string, ourQuestion: string, plan?: stri
       throw new Error(`HTTP ${res.status}`);
     }
     const body: any = await res.json();
+    failing = false;
     const tokensIn = body.usage?.prompt_tokens ?? 0, tokensOut = body.usage?.completion_tokens ?? 0;
     llmUsage.calls++;
     llmUsage.tokensIn += tokensIn;
@@ -92,6 +94,7 @@ export async function readByLlm(masked: string, ourQuestion: string, plan?: stri
     return { reading: parseReading(answer), costInr: ((tokensIn * usdPerMTokIn + tokensOut * usdPerMTokOut) / 1e6) * inrPerUsd };
   } catch (e) {
     llmUsage.failures++;
+    failing = true;
     console.warn("llm unavailable, using rules:", (e as Error).message);
     return null;
   }
