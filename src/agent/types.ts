@@ -22,6 +22,8 @@ export interface Reading {
   askWho: boolean; // who are you, where did you get my number
   needsDesk: boolean; // already paid, wants to collect it: only a person can settle it
   dayRefused: boolean; // rules out a day without giving another
+  manyDays: boolean; // names more than one day, so the rules may have picked the wrong one
+  manySlots: boolean;
   doubt: boolean; // a maybe, a condition or a question: never a yes
   plainYes: boolean; // nothing in the message but the yes
   familyOrdered: boolean; // names a family member as the one who ordered
@@ -36,7 +38,7 @@ export interface Reading {
 
 export const emptyReading = (): Reading => ({
   lang: null, optOut: false, abuse: false, human: false, yes: false, no: false, wantsDelivery: false, cancel: null,
-  prepaid: false, priceAsk: false, offTopic: false, thanks: false, hello: false, askOrder: false, askWho: false, needsDesk: false, dayRefused: false, doubt: false, plainYes: false, familyOrdered: false, addressWrong: false, addressOk: false,
+  prepaid: false, priceAsk: false, offTopic: false, thanks: false, hello: false, askOrder: false, askWho: false, needsDesk: false, dayRefused: false, manyDays: false, manySlots: false, doubt: false, plainYes: false, familyOrdered: false, addressWrong: false, addressOk: false,
   dayOffset: null, slot: null, line1: null, landmark: null, pincode: null,
 });
 

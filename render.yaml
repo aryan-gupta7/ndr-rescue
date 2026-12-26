@@ -18,3 +18,4 @@ services:
       - { key: TMS_API_KEY, sync: false }
       - { key: DEMO_TMS_API_KEY, sync: false }
       - { key: CONSOLE_PASSWORD, sync: false }
+      - { key: LONGCAT_API_KEY, sync: false }   # empty = rules only
