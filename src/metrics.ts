@@ -1,3 +1,4 @@
+import { SOFT_HANDOVER } from "./agent/decide.ts";
 import { llmState } from "./agent/llm.ts";
 import { all, one } from "./db.ts";
 import { ingestState } from "./ingest.ts";
@@ -6,6 +7,8 @@ const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 const pct = (a: number, b: number) => (b ? Math.round((1000 * a) / b) / 10 : null);
 // "Rescued" always means a delivery slot is booked in the TMS. A new address or a payment link alone does not count.
 /** Waiting for the desk: handed over, or something went wrong, or the customer wrote while the desk has the chat. */
+/** Handed over only because the customer never answered. Real, but not urgent. */
+export const SILENT = `coalesce(attention_reason,'')='${SOFT_HANDOVER.silent}'`;
 export const ATTENTION = `(status='needs_ops' or attention_reason is not null)`;
 // Refusals by our own checks are not faults of the courier system.
 const OWN_CHECKS = "^(ALREADY_SCHEDULED|SLOT_PASSED|IN_RTO|DELIVERED|OPTED_OUT):";
@@ -17,7 +20,8 @@ export async function metrics() {
       count(first_reply_at) as replied,
       count(*) filter (where status='rto') as rto,
       count(*) filter (where status='opted_out') as opted_out,
-      count(*) filter (where ${ATTENTION}) as needs_attention,
+      count(*) filter (where ${ATTENTION} and not ${SILENT}) as needs_attention,
+      count(*) filter (where ${SILENT}) as silent,
       count(*) filter (where status='backlog') as backlog,
       percentile_cont(0.5) within group (order by extract(epoch from resolved_at - opened_at)/60) filter (where status in ('rescued','rto')) as median_min,
       sum(llm_cost_inr) as cost
@@ -31,7 +35,7 @@ export async function metrics() {
     total: n(c.total), contacted, contacted_within_30m_pct: pct(Number(c.fast), contacted),
     replied: n(c.replied), reply_rate_pct: pct(Number(c.replied), contacted),
     rescued, rescue_rate_pct: pct(rescued, contacted), rto: n(c.rto), opted_out: n(c.opted_out),
-    needs_attention: n(c.needs_attention), backlog: n(c.backlog),
+    needs_attention: n(c.needs_attention), silent: n(c.silent), backlog: n(c.backlog),
     median_resolve_min: c.median_min === null ? null : Math.round(Number(c.median_min) * 10) / 10,
     writes_failed: n(failed!.n), double_bookings: n(doubles!.n),
     ai: llmState(),

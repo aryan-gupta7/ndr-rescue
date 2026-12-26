@@ -8,7 +8,7 @@ import { all, one, type Row } from "../db.ts";
 import { demoTenant, ingestAwb, liveTenant } from "../ingest.ts";
 import { addNdr, handleMessage, openConversation } from "../orchestrator.ts";
 import { tmsFor } from "../tenants.ts";
-import { bad, clientId } from "./errors.ts";
+import { bad, visitor, clientId } from "./errors.ts";
 
 const REASONS = ["CUSTOMER_NOT_REACHABLE", "ADDRESS_ISSUE", "FUTURE_DELIVERY_REQUESTED", "CUSTOMER_REFUSED", "COD_NOT_READY"];
 
@@ -49,8 +49,8 @@ export function chatRoutes(app: FastifyInstance) {
       if (!demoTenant) throw bad(503, "NO_TMS_KEY", "The demo has no TMS key");
       if (!REASONS.includes(reason_code) || !(LANGS as string[]).includes(language)) throw bad(400, "BAD_REQUEST", "Unknown reason or language");
       while (made.length && made[0]!.at < Date.now() - 60_000) made.shift();
-      if (made.length >= IN_ALL || made.filter((m) => m.ip === req.ip).length >= PER_IP) throw bad(429, "TOO_MANY", "Too many test deliveries just now. Please try again in a minute.");
-      made.push({ ip: req.ip, at: Date.now() });
+      if (made.length >= IN_ALL || made.filter((m) => m.ip === visitor(req)).length >= PER_IP) throw bad(429, "TOO_MANY", "Too many test deliveries just now. Please try again in a minute.");
+      made.push({ ip: visitor(req), at: Date.now() });
       const ndr = await (await tmsFor(demoTenant)).createSandboxNdr(reason_code, language === "hinglish" ? "hi" : language, String(customer_name).slice(0, 40) || "Test customer");
       if (language === "hinglish") ndr.customer.preferred_language = "hinglish"; // the TMS only knows hi
       const { conv } = await addNdr(demoTenant, ndr, "demo");
@@ -61,7 +61,7 @@ export function chatRoutes(app: FastifyInstance) {
 
   if (config.webhookSecret) {
     app.post<{ Params: { secret: string }; Body: unknown }>("/webhooks/tms/:secret", async (req, reply) => {
-      const given = Buffer.from(req.params.secret), want = Buffer.from(config.webhookSecret);
+      const given = Buffer.from(req.params.secret), want = Buffer.from(config.webhookPath);
       if (given.length !== want.length || !timingSafeEqual(given, want)) throw bad(404, "NOT_FOUND", "Not found");
       const awb = JSON.stringify(req.body ?? {}).match(/"awb":"([A-Za-z0-9-]{4,40})"/)?.[1];
       if (awb && liveTenant) ingestAwb(awb).catch((e) => console.error("webhook ingest failed:", e.message)); // the next poll picks it up

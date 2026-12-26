@@ -32,6 +32,9 @@ export function maskForLlm(text: string, customerName: string): string {
   t = t.replace(KIN, (m, who: string, n: string) => (KIN_NEXT.test(n) || PLAIN.has(n.toLowerCase()) || NOT_NAMES.has(n.toLowerCase()) ? m : `${who.trimEnd()} [NAME]`));
   // "andheri east", "in whitefield there": the place, not the side of town.
   t = t.replace(/(?<!\p{L})\p{L}{4,}(?=\s+(?:east|west)(?!\p{L}))/giu, "[PLACE]").replace(/((?:stay|live|staying|living|shifted) (?:in|at|to)|(?:rehta|rehti|rehte) hoon) (?:\p{L}+\s?){1,3}?(?=\s|$)/giu, "$1 [PLACE] ");
+  t = t.replace(/(?<=(?:name is|naam|नाम|பெயர்) \[NAME\] )(?!(?:hai|hain|is|and|है|और|மற்றும்)(?![\p{L}\p{M}]))[\p{L}\p{M}]+/giu, "[NAME]");
+  t = t.replace(/(?<![\p{L}\p{M}])(?!(?:main|mai|मैं|kaun|कौन|yaar|kya|क्या|naan|wahi|sach)(?![\p{L}\p{M}]))[\p{L}\p{M}]{3,}(?=\s+(?:(?:bol|baat kar) rah[aie]|speaking|pesur\w*|बोल रह|बात कर रह|பேசுற|பேசறே))/giu, "[NAME]").replace(/((?<!\p{L})(?:this is|give it to|hand it to) )(?!(?:the|my|a|an|not|for|your|me|him|her|them|what|very|too|so|wrong|right|fine|ok|it|security|guard|neighbou?r|watchman|someone|anyone)(?!\p{L}))\p{L}{3,}/giu, "$1[NAME]");
+  t = t.replace(/(?<![\p{L}\p{M}])[\p{L}\p{M}]{4,}(?=\s+(?:me|mein|mai|में)\s+(?:reht[aie]|रहत))/giu, "[PLACE]");
   // Sentence starts and capitals: "Ramesh will collect it", "MY HUSBAND RAMESH".
   t = t.replace(/(?:^|[.!?]\s+)([A-Z][\p{L}]+)(?=\s+(?:will|is|can|has|and|ko|se|ka|ke|ji|bhai|sir|kitta)\b)/gu, (m, n) => (PLAIN.has(n.toLowerCase()) || NOT_NAMES.has(n.toLowerCase()) ? m : m.replace(n, "[NAME]")));
   t = t.replace(new RegExp(`\\b((?:my|mera|mere|meri|en) (?:husband|wife|brother|sister|son|daughter|friend|father|mother|bhai|pati|biwi)) (?!will\\b|is\\b|ko\\b|se\\b|has\\b|ordered\\b)([A-Z]\\p{L}+)`, "giu"), (m, who, n) => (/^\p{Lu}/u.test(n) && !PLAIN.has(n.toLowerCase()) ? `${who} [NAME]` : m));
@@ -46,7 +49,7 @@ export const maskAddress = (line1: string, city: string, pincode: string) =>
   [line1 && "••••", city, pincode && `${pincode.slice(0, 3)}•••`].filter(Boolean).join(", ");
 /** Hides phone numbers inside free text shown on the console. */
 export const maskText = (t: string) =>
-  t.replace(EMAIL, "••••@••••").replace(/(?<!\d)(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?!\d)/g, (m) => `••••••${m.slice(-4)}`);
+  t.replace(EMAIL, "••••@••••").replace(SPOKEN_NUMBER, "••••••").replace(/(?<!\d)(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?!\d)/g, (m) => `••••••${m.slice(-4)}`);
 
 /** Also hides pincodes and the given address parts. Used until the desk takes over a chat. */
 export function maskChat(t: string, addressParts: string[]): string {

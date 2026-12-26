@@ -9,11 +9,11 @@ import { dateProblem, SLOTS, type Slot } from "../clock.ts";
 import { config } from "../config.ts";
 import { all, one, type Row } from "../db.ts";
 import { logEvent } from "../events.ts";
-import { ATTENTION, metrics } from "../metrics.ts";
+import { ATTENTION, SILENT, metrics } from "../metrics.ts";
 import { deskWrote, giveBack, hasOptedOut, deskTaking, inOrder, openConversation, send, shipmentFor } from "../orchestrator.ts";
 import { tmsFor } from "../tenants.ts";
 import { cancelPending, requestWrite } from "../writeback.ts";
-import { bad, clientId } from "./errors.ts";
+import { bad, visitor, clientId } from "./errors.ts";
 
 // Stateless login: a signed expiry time in an HttpOnly cookie. Changing the password logs everyone out.
 const SECRET = createHmac("sha256", config.consolePassword || randomBytes(32)).update("ndr-console").digest();
@@ -101,10 +101,10 @@ function parseAction(b: any, c: Row): Action {
 export function consoleRoutes(app: FastifyInstance) {
   app.post<{ Body: { password?: unknown } }>("/api/login", async (req, reply) => {
     if (!config.consolePassword) throw bad(503, "NO_PASSWORD_SET", "Set CONSOLE_PASSWORD to use the console");
-    const f = fails.get(req.ip);
+    const f = fails.get(visitor(req));
     if (f && f.n >= 10 && f.until > Date.now()) throw bad(429, "TOO_MANY_TRIES", "Too many tries. Wait a few minutes.");
     if (!same(String(req.body?.password ?? ""), config.consolePassword)) {
-      fails.set(req.ip, { n: (f && f.until > Date.now() ? f.n : 0) + 1, until: Date.now() + 5 * 60_000 });
+      fails.set(visitor(req), { n: (f && f.until > Date.now() ? f.n : 0) + 1, until: Date.now() + 5 * 60_000 });
       throw bad(401, "WRONG_PASSWORD", "That password is not right");
     }
     const exp = String(Date.now() + 7 * DAY);
@@ -138,7 +138,7 @@ export function consoleRoutes(app: FastifyInstance) {
       const data = await all(
         `select c.*, (select text from messages m where m.conversation_id=c.id order by m.id desc limit 1) as last_message,
            (select sender from messages m where m.conversation_id=c.id order by m.id desc limit 1) as last_sender
-         from conversations c ${cond()} order by ${ATTENTION} desc, case when ${ATTENTION} then coalesce(last_message_at, attempted_at) end, coalesce(last_message_at, attempted_at) desc, id limit ${per_page} offset ${(page - 1) * per_page}`, params);
+         from conversations c ${cond()} order by (${ATTENTION} and not ${SILENT}) desc, ${ATTENTION} desc, case when ${ATTENTION} then coalesce(last_message_at, attempted_at) end, coalesce(last_message_at, attempted_at) desc, id limit ${per_page} offset ${(page - 1) * per_page}`, params);
       return { data: data.map(row), page, per_page, total, counts };
     });
 

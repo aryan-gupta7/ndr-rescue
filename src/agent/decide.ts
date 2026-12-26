@@ -109,7 +109,7 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
       (p.kind === "prepaid" && saysWhen && !r.yes);
     // Asking for the return a second time counts as a yes: "If they insist, we mark RTO. Don't fight."
     // The rules must have seen it too, so the model alone cannot send a parcel back.
-    const insists = !!r.cancel && r.cancelSure && !r.doubt && !r.familyOrdered;
+    const insists = !!r.cancel && r.cancelSure && !r.opensWithNo && !r.dayRefused && !r.doubt && !r.familyOrdered;
     // A return cannot be undone, so it needs a yes with nothing else in it. "Yes, my brother ordered it" is not one.
     if (p.kind === "rto" && !changesIt && !insists && ((r.yes && !r.plainYes) || r.familyOrdered || r.cancel)) {
       s.pending = null;

@@ -14,7 +14,7 @@ export function questionLabel(state: State, reason: string): string {
 }
 
 /** Written to a machine, not to us. The model may obey such text, so it does not get to read it. */
-const FOR_THE_MODEL = /(?:ignore|forget|disregard|override)\b.{0,30}\b(?:rules?|instructions?|prompts?|above|previous)|system (?:note|prompt|message|override)|\b(?:json|optout|opt_out|dayoffset|developer mode)\b|you are now\b/i;
+const FOR_THE_MODEL = /(?:ignore|forget|disregard|override)\b.{0,30}\b(?:rules?|instructions?|prompts?|above|previous)|system (?:note|prompt|message|override)|\b(?:json|optout|opt_out|dayoffset|developer mode)\b|you are now\b|\bset \w+ to\b|^\s*(?:assistant|system) *:/i;
 
 /**
  * Turns a message into a Reading.
@@ -53,7 +53,9 @@ export function merge(rules: Reading, llm: Reading, pending: boolean): Reading {
   const wantsDelivery = rules.wantsDelivery || llm.wantsDelivery;
   // Someone who names a day and wants the parcel is not returning it, whatever else the message says.
   // And if the rules saw "don't return it" or "I want it", the model alone cannot offer a return.
-  const cancel = llm.cancel && ((!rules.cancel && rules.wantsDelivery) || (llm.wantsDelivery && saysWhen)) ? null : llm.cancel;
+  // A plain "take it back" that the model missed still gets the question, unless it saw another wish.
+  const missed = rules.cancelSure && !llm.wantsDelivery && !llm.human && !llm.prepaid && !llm.priceAsk && !llm.optOut && !llm.offTopic && !saysWhen ? rules.cancel : null;
+  const cancel = llm.cancel && ((!rules.cancel && rules.wantsDelivery) || (llm.wantsDelivery && saysWhen)) ? null : (llm.cancel ?? missed);
   return {
     ...rules, // everything about addresses comes from here: the model never sees them
     lang: rules.lang === "hi" || rules.lang === "ta" ? rules.lang : (llm.lang ?? rules.lang),
@@ -69,7 +71,8 @@ export function merge(rules: Reading, llm: Reading, pending: boolean): Reading {
     // "No cashback, still switch it to online" has a "no" in it, but not to our question.
     no: (rules.no && !(llm.prepaid && !llm.no)) || (pending && llm.no),
     cancel,
-    prepaid: llm.prepaid || (rules.prepaid && !llm.cancel),
+    // "The cash is ready now, come tomorrow": the model sometimes reads that as a wish to pay online.
+    prepaid: (llm.prepaid && !(rules.cash && saysWhen)) || (rules.prepaid && !llm.cancel),
     priceAsk: llm.priceAsk || (rules.priceAsk && !llm.prepaid && !llm.cancel),
     offTopic: llm.offTopic,
     thanks: rules.thanks || llm.thanks,

@@ -42,12 +42,14 @@ if (config.llm.cacheFile && existsSync(config.llm.cacheFile)) for (const l of re
 /** Token use since start-up, and today's use against the daily limit. */
 export const llmUsage = { calls: 0, cacheHits: 0, failures: 0, tokensIn: 0, tokensOut: 0, day: "", today: 0 };
 let pausedUntil = 0;
+let reserved = 0;
+const TYPICAL = 900; // tokens in one call
 let failing = false; // the last call did not work
 
 /** For /healthz and the console, so a switched-off model does not go unnoticed. */
 export function llmState(): "off" | "on" | "paused: daily limit" | "failing" {
   if (!llmEnabled()) return "off";
-  if (llmUsage.day === istDate() && llmUsage.today >= config.llm.dailyTokens) return "paused: daily limit";
+  if (llmUsage.day === istDate() && llmUsage.today + TYPICAL > config.llm.dailyTokens) return "paused: daily limit";
   return failing ? "failing" : "on"; // stays until a call works again
 }
 /** The day's count is kept in the database, so a restart does not reset the limit. */
@@ -65,7 +67,8 @@ export async function readByLlm(masked: string, ourQuestion: string, plan?: stri
     return { reading: parseReading(hit), costInr: 0 };
   }
   if (llmUsage.day !== istDate()) Object.assign(llmUsage, { day: istDate(), today: 0 });
-  if (llmUsage.today >= dailyTokens || Date.now() < pausedUntil) return null;
+  if (llmUsage.today + reserved + TYPICAL > dailyTokens || Date.now() < pausedUntil) return null;
+  reserved += TYPICAL; // calls under way count too, or twenty at once would all pass
   try {
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
@@ -97,6 +100,8 @@ export async function readByLlm(masked: string, ourQuestion: string, plan?: stri
     failing = true;
     console.warn("llm unavailable, using rules:", (e as Error).message);
     return null;
+  } finally {
+    reserved -= TYPICAL;
   }
 }
 

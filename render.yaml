@@ -12,6 +12,7 @@ services:
       - { key: NODE_VERSION, value: "24" }
       - { key: EVAL_HOOKS, value: "1" }
       - { key: DEMO_MODE, value: "1" }
+      - { key: AUTO_OPEN_MAX_AGE_HOURS, value: "3" }   # the sandbox's customers never answer, so do not open hundreds of chats
       - { key: WEBHOOK_SECRET, generateValue: true }
       - { key: DATABASE_URL, sync: false }
       - { key: TMS_API_KEY, sync: false }

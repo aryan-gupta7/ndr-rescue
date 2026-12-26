@@ -70,7 +70,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 
   const stops = [every(15, async () => retriesDue() && retryWrites()), every(30, async () => chaseDue() && chaseSilent()), every(config.pollEverySec, poll)];
   if (liveTenant && config.publicUrl && config.webhookSecret) {
-    (await tmsFor(liveTenant)).registerWebhook(`${config.publicUrl}/webhooks/tms/${config.webhookSecret}`).catch((e) => console.error("webhook not registered:", e.message));
+    (await tmsFor(liveTenant)).registerWebhook(`${config.publicUrl}/webhooks/tms/${config.webhookPath}`).catch((e) => console.error("webhook not registered:", e.message));
   }
   for (const sig of ["SIGTERM", "SIGINT"] as const)
     process.once(sig, async () => {

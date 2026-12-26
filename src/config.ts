@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 const e = process.env;
 const num = (v: string | undefined, d: number) => (v === undefined || v === "" ? d : Number(v));
 const on = (v: string | undefined) => v === "1" || v === "true";
@@ -5,6 +7,8 @@ const on = (v: string | undefined) => v === "1" || v === "true";
 export const config = {
   port: num(e.PORT, 3000),
   trustProxyHops: num(e.TRUST_PROXY_HOPS, 1), // proxies in front of us; more would let a caller fake its IP
+  /** On Render every request comes through Cloudflare, which names the visitor in this header. */
+  ipHeader: e.IP_HEADER ?? (e.RENDER ? "cf-connecting-ip" : ""),
   publicUrl: (e.PUBLIC_URL || e.RENDER_EXTERNAL_URL || "").replace(/\/$/, ""),
   databaseUrl: e.DATABASE_URL ?? "", // empty = PGlite, Postgres running inside this process
   pgliteDir: e.PGLITE_DIR ?? ".pglite",
@@ -13,6 +17,8 @@ export const config = {
   tmsApiKey: e.TMS_API_KEY ?? "", // the live tenant; empty = no polling
   demoTmsApiKey: e.DEMO_TMS_API_KEY ?? "", // for visitors' test shipments; empty = use the live key
   webhookSecret: e.WEBHOOK_SECRET ?? "",
+  // The secret as it stands in the webhook address: hex, because a random secret can hold a "/".
+  webhookPath: createHash("sha256").update(`webhook:${e.WEBHOOK_SECRET ?? ""}`).digest("hex").slice(0, 32),
   pollEverySec: num(e.POLL_EVERY_SEC, 120),
 
   evalHooks: on(e.EVAL_HOOKS),

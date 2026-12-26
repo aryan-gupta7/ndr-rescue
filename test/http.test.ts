@@ -100,7 +100,7 @@ test("wrong passwords are limited, also with a made-up forwarded address in fron
 
 test("the webhook needs its secret", async () => {
   assert.equal((await post("/webhooks/tms/wrong", { awb: "X" })).status, 404);
-  assert.equal((await post("/webhooks/tms/hook-secret", { data: { awb: "HTTP1" } })).status, 202);
+  assert.equal((await post(`/webhooks/tms/${config.webhookPath}`, { data: { awb: "HTTP1" } })).status, 202);
 });
 
 // ---- One test per safeguard, so that removing any single one fails ------------------------------

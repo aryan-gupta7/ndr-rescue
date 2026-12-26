@@ -73,6 +73,7 @@ async function withLogin(fn) {
   }
 }
 
+let metricsAt = 0;
 async function refresh() {
   if (!loggedIn) return;
   try {
@@ -116,7 +117,11 @@ async function loadDetail() {
 }
 
 async function loadMetrics() {
-  renderMetrics(await api('/api/console/metrics'));
+  // Less often than the list: it reads every row, and a free database has a monthly limit.
+  if (Date.now() - metricsAt > 30_000) {
+    metricsAt = Date.now();
+    renderMetrics(await api('/api/console/metrics'));
+  }
 }
 
 // --- Metrics ---
@@ -130,7 +135,7 @@ function renderMetrics(m) {
     ['Rescue rate', orDash(m.rescue_rate_pct, percent)],
     ['Cost per rescue', orDash(m.cost_per_rescue_inr, rupees), m.ai === 'on' ? `AI only, limit Rs ${COST_LIMIT_INR}` : m.ai === 'off' ? 'no AI model connected' : `AI ${m.ai}, using rules`, m.cost_per_rescue_inr > COST_LIMIT_INR || !['on', 'off'].includes(m.ai)],
     ['Contacted within 30 min', orDash(m.contacted_within_30m_pct, percent)],
-    ['Needs attention', m.needs_attention, '', m.needs_attention > 0],
+    ['Needs attention', m.needs_attention, m.silent ? `and ${m.silent} who never replied` : '', m.needs_attention > 0],
     ['Median time to resolve', orDash(m.median_resolve_min, minutes)],
     ['Write failures', m.writes_failed, 'courier system', m.writes_failed > 0],
     ['Double bookings', m.double_bookings, 'must be 0', m.double_bookings > 0],
@@ -387,6 +392,7 @@ async function act(button, path, body, note, doneText) {
       return false;
     } finally {
       if (stillHere()) detailVersion++; // ignore polls that started before this
+      metricsAt = 0;
       await refresh(); // the button stays off until the new state is on screen
     }
   });

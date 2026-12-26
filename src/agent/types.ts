@@ -25,6 +25,8 @@ export interface Reading {
   dayRefused: boolean; // rules out a day without giving another
   manyDays: boolean; // names more than one day, so the rules may have picked the wrong one
   manySlots: boolean;
+  opensWithNo: boolean; // "no, ...": never the go-ahead for a return, whatever follows
+  cash: boolean; // talks about cash, and not about paying online
   cancelSure: boolean; // the rules found the cancellation words themselves; a return needs that or a plain yes
   doubt: boolean; // a maybe, a condition or a question: never a yes
   plainYes: boolean; // nothing in the message but the yes
@@ -40,7 +42,7 @@ export interface Reading {
 
 export const emptyReading = (): Reading => ({
   lang: null, optOut: false, softStop: false, abuse: false, human: false, yes: false, no: false, wantsDelivery: false, cancel: null,
-  prepaid: false, priceAsk: false, offTopic: false, thanks: false, hello: false, askOrder: false, askWho: false, needsDesk: false, dayRefused: false, manyDays: false, manySlots: false, cancelSure: false, doubt: false, plainYes: false, familyOrdered: false, addressWrong: false, addressOk: false,
+  prepaid: false, priceAsk: false, offTopic: false, thanks: false, hello: false, askOrder: false, askWho: false, needsDesk: false, dayRefused: false, manyDays: false, manySlots: false, cancelSure: false, opensWithNo: false, cash: false, doubt: false, plainYes: false, familyOrdered: false, addressWrong: false, addressOk: false,
   dayOffset: null, slot: null, line1: null, landmark: null, pincode: null,
 });
 

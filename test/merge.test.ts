@@ -127,3 +127,46 @@ test("names and places in small letters or Hindi script are masked", () => {
 });
 
 test("asking for a person in Tamil is not a landmark", () => assert.ok(readByRules("yaaravadhu manushan kitta pesanum").human && !readByRules("yaaravadhu manushan kitta pesanum").landmark));
+
+test("a 'no' to 'shall I return it?' never returns it", () => {
+  const p = { kind: "rto", reason: "Customer no longer wants it" };
+  for (const t of ["नहीं, आज नहीं चाहिए", "illa return vendam", "no, cancel the return", "இல்ல, இன்னைக்கு வேண்டாம்", "no, not a return. I meant I don't want it today", "I don't want it returned", "वापसी कैंसल करो"])
+    for (const r of [{ cancel: "not_wanted" as const }, { cancel: "not_wanted" as const, yes: true }, {}]) {
+      assert.equal(answer(p, t, r), undefined, t);
+      assert.equal(decide({ ...newState(), pending: p as any }, readByRules(t), facts, "en", null).action, undefined, `rules only: ${t}`);
+    }
+  for (const t of ["yes", "nahi chahiye, wapas le jao", "just take it back", "ஆமா"]) assert.equal(decide({ ...newState(), pending: p as any }, readByRules(t), facts, "en", null).action?.kind, "rto", t);
+});
+
+test("address: the number they refuse or name is the one that changes", () => {
+  const old = "Flat 302, Om Sai CHS, Lane 7, Aundh";
+  assert.equal(amendLine(old, "it's lane 4, not 7"), "Flat 302, Om Sai CHS, Lane 4, Aundh");
+  assert.equal(amendLine(old, "lane is 4"), "Flat 302, Om Sai CHS, Lane 4, Aundh");
+  assert.equal(amendLine(old, "flat 203"), "Flat 203, Om Sai CHS, Lane 7, Aundh");
+  assert.equal(amendLine("Flat 302, Om Sai CHS, Sector 7, Charkop", "नहीं, सेक्टर 7 नहीं 8 है"), "Flat 302, Om Sai CHS, Sector 8, Charkop");
+  assert.equal(amendLine("12 A, Sukhwani Park, Lane 7", "sorry not 12 A, it's 21 A"), "21A, Sukhwani Park, Lane 7");
+});
+
+test("complaints and 'I already have it' go to the desk", () => {
+  for (const t of ["Your delivery guy asked me for 100 rupees extra and then threatened me", "delivery boy ne 100 rupaye extra maange, complaint karni hai", "courier boy misbehaved with my wife, I am going to the police", "पार्सल तो मुझे कल ही मिल गया है", "I already received this parcel yesterday"]) assert.ok(readByRules(t).needsDesk, t);
+  for (const t of ["cash mil gaya, kal bhej do", "when will I get it?", "extra time chahiye"]) assert.ok(!readByRules(t).needsDesk, t);
+});
+
+test("cash is ready, any day but Tuesday, early in the day", () => {
+  const r = both("அன்னைக்கு கையில காசு இல்ல. இப்போ ரெடியா இருக்கு, நாளைக்கு காலைல வாங்க", { prepaid: true, wantsDelivery: true, dayOffset: 1, slot: "morning" });
+  assert.deepEqual([r.prepaid, r.dayOffset, r.slot], [false, 1, "morning"]);
+  assert.equal(readByRules("Any day but Tuesday").dayOffset, null);
+  assert.equal(readByRules("back only Wednesday night. Early in the day suits me best").slot, "morning");
+});
+
+test("names said by the speaker are masked", () => {
+  for (const t of ["sunita bol rahi hu", "this is priya speaking", "naan kumar pesuren", "koramangala me rehti hu", "my name is rakesh sharma"]) assert.doesNotMatch(maskForLlm(t, "Asha V"), /sunita|priya|kumar|koramangala|rakesh|sharma/i, t);
+  assert.equal(maskForLlm("this is wrong", "Asha V"), "this is wrong");
+});
+
+test("कल inside another word is not tomorrow", () => {
+  const r = readByRules("शादी निकल गई अब किस काम का, लौटा दीजिए");
+  assert.deepEqual([r.dayOffset, r.cancel], [null, "not_wanted"]);
+  assert.equal(readByRules("कल सुबह").dayOffset, 1);
+  assert.equal(readByRules("परसों, कल नहीं").dayOffset, 2);
+});
