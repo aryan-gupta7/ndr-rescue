@@ -74,7 +74,7 @@ export async function ingestAwb(awb: string): Promise<void> {
 }
 
 async function lookUp(awb: string) {
-  const n = await (await tmsFor(liveTenant)).ndrByAwb(awb);
+  const n = await (await tmsFor(liveTenant)).ndrByAwb(awb, "background"); // many webhooks at once must not hold up customers
   if (!n || n.status === "closed") return;
   const { conv } = await addNdr(liveTenant, n, "live");
   if (brandFor(n.brand).autoOpen) await openIfBacklog(conv.id);

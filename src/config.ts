@@ -5,7 +5,7 @@ const on = (v: string | undefined) => v === "1" || v === "true";
 export const config = {
   port: num(e.PORT, 3000),
   trustProxyHops: num(e.TRUST_PROXY_HOPS, 1), // proxies in front of us; more would let a caller fake its IP
-  publicUrl: (e.PUBLIC_URL ?? "").replace(/\/$/, ""),
+  publicUrl: (e.PUBLIC_URL || e.RENDER_EXTERNAL_URL || "").replace(/\/$/, ""),
   databaseUrl: e.DATABASE_URL ?? "", // empty = PGlite, Postgres running inside this process
   pgliteDir: e.PGLITE_DIR ?? ".pglite",
 

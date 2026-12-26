@@ -133,8 +133,8 @@ export class TmsClient {
     }
   }
 
-  async ndrByAwb(awb: string): Promise<Ndr | null> {
-    const r = await this.call<{ data: Ndr[] }>("GET", `/v1/ndr?awb=${encodeURIComponent(awb)}`, { priority: "background" });
+  async ndrByAwb(awb: string, priority: Priority = "chat"): Promise<Ndr | null> {
+    const r = await this.call<{ data: Ndr[] }>("GET", `/v1/ndr?awb=${encodeURIComponent(awb)}`, { priority });
     return r.data.find((n) => n.awb === awb) ?? null;
   }
 

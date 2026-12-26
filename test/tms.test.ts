@@ -73,3 +73,13 @@ test("after a restart, polling sits out the first window and chat does not", asy
   await l.acquire("background");
   assert.ok(Date.now() - t >= 290);
 });
+
+test("the eval hook and visitors do not wait behind polling, webhooks do", async () => {
+  tms.add({ awb: "A9", reason_code: "X" });
+  const c = new TmsClient(tms.url, "k", new RateLimiter(28, 10, 400, true), 1);
+  const t = Date.now();
+  await c.ndrByAwb("A9");
+  assert.ok(Date.now() - t < 200);
+  await c.ndrByAwb("A9", "background");
+  assert.ok(Date.now() - t >= 390);
+});
