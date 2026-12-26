@@ -98,6 +98,29 @@ test("wrong passwords are limited, also with a made-up forwarded address in fron
   assert.equal(last, 429);
 });
 
+test("on Render the visitor's own address is counted, not the proxy's", async () => {
+  config.ipHeader = "cf-connecting-ip";
+  const login = async (ip: string) => (await app.inject({ method: "POST", url: "/api/login", payload: { password: "x" }, headers: { "cf-connecting-ip": ip } })).statusCode;
+  try {
+    let last = 0;
+    for (let i = 0; i < 12; i++) last = await login("7.7.7.7");
+    assert.equal(last, 429);
+    assert.equal(await login("8.8.8.8"), 401);
+  } finally {
+    config.ipHeader = "";
+  }
+});
+
+test("the webhook address is safe whatever the secret holds", () => assert.match(config.webhookPath, /^[0-9a-f]{32}$/));
+
+test("the list shows people who are waiting before chats nobody answered", async () => {
+  const silent = await w.chat(), asked = await w.chat();
+  await one("update conversations set status='needs_ops', attention_reason='No reply after one reminder', last_message_at='2020-01-01' where id=$1", [silent.id]);
+  await one("update conversations set status='needs_ops', attention_reason='Customer asked for a person' where id=$1", [asked.id]);
+  const ids = (await desk("GET", "conversations?status=needs_ops")).body.data.map((r: any) => r.id);
+  assert.ok(ids.indexOf(asked.id) < ids.indexOf(silent.id));
+});
+
 test("the webhook needs its secret", async () => {
   assert.equal((await post("/webhooks/tms/wrong", { awb: "X" })).status, 404);
   assert.equal((await post(`/webhooks/tms/${config.webhookPath}`, { data: { awb: "HTTP1" } })).status, 202);

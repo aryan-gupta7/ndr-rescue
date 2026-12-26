@@ -119,8 +119,8 @@ async function loadDetail() {
 async function loadMetrics() {
   // Less often than the list: it reads every row, and a free database has a monthly limit.
   if (Date.now() - metricsAt > 30_000) {
-    metricsAt = Date.now();
     renderMetrics(await api('/api/console/metrics'));
+    metricsAt = Date.now(); // only after it worked: the first try is made before the login
   }
 }
 

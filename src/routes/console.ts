@@ -30,6 +30,9 @@ function loggedIn(req: FastifyRequest) {
 const fails = new Map<string, { n: number; until: number }>();
 
 // One definition for the flag, the sort order and the metric.
+// Only what a row shows, or needs for hiding the address: the list is read every few seconds.
+const LIST_COLUMNS = `c.id, c.awb, c.brand, c.reason_code, c.attempt_no, c.cod_amount, c.lang, c.status, c.outcome, c.customer_name, c.phone, c.attempted_at, c.opened_at,
+  c.last_message_at, c.controlled_by, c.attention_reason, c.line1, c.landmark, jsonb_build_object('draft', c.state->'draft', 'pending', c.state->'pending') as state`;
 const needsAttention = (c: Row) => c.status === "needs_ops" || !!c.attention_reason;
 const row = (c: Row) => ({
   id: c.id, awb: c.awb, brand: c.brand, reason_code: c.reason_code, attempt_no: c.attempt_no, cod_amount: c.cod_amount, lang: c.lang, status: c.status, outcome: c.outcome,
@@ -136,7 +139,7 @@ export function consoleRoutes(app: FastifyInstance) {
       const total = q.status ? (counts[q.status] ?? 0) : Object.values<number>(counts).reduce((a, b) => a + b, 0);
       const per_page = 50, page = Math.min(1e6, Math.max(1, Math.trunc(Number(q.page)) || 1));
       const data = await all(
-        `select c.*, (select text from messages m where m.conversation_id=c.id order by m.id desc limit 1) as last_message,
+        `select ${LIST_COLUMNS}, (select text from messages m where m.conversation_id=c.id order by m.id desc limit 1) as last_message,
            (select sender from messages m where m.conversation_id=c.id order by m.id desc limit 1) as last_sender
          from conversations c ${cond()} order by (${ATTENTION} and not ${SILENT}) desc, ${ATTENTION} desc, case when ${ATTENTION} then coalesce(last_message_at, attempted_at) end, coalesce(last_message_at, attempted_at) desc, id limit ${per_page} offset ${(page - 1) * per_page}`, params);
       return { data: data.map(row), page, per_page, total, counts };
