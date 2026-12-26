@@ -62,7 +62,6 @@ export interface State {
   prepaidDone: boolean;
   booked: boolean;
   llmCalls?: number; // model calls spent on this chat
-  changedMind?: boolean; // said something else while the booking was still being saved
   confused: number; // messages in a row we could not use
 }
 

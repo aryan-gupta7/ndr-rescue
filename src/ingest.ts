@@ -60,7 +60,20 @@ const openIfBacklog = (id: string) =>
   });
 
 /** The webhook only tells us where to look. We fetch the NDR ourselves instead of trusting the payload. */
-export async function ingestAwb(awb: string) {
+const looking = new Map<string, boolean>(); // AWB -> asked again while we were looking it up
+export async function ingestAwb(awb: string): Promise<void> {
+  if (looking.has(awb)) return void looking.set(awb, true);
+  looking.set(awb, false);
+  try {
+    await lookUp(awb);
+  } finally {
+    const again = looking.get(awb);
+    looking.delete(awb);
+    if (again) await ingestAwb(awb);
+  }
+}
+
+async function lookUp(awb: string) {
   const n = await (await tmsFor(liveTenant)).ndrByAwb(awb);
   if (!n || n.status === "closed") return;
   const { conv } = await addNdr(liveTenant, n, "live");

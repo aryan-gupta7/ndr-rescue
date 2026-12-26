@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { config } from "./config.ts";
 import { one } from "./db.ts";
 import { TmsClient } from "./tms/client.ts";
+import { RateLimiter } from "./tms/limiter.ts";
 
 const clients = new Map<string, TmsClient>();
 export const tenantId = (apiKey: string) => createHash("sha256").update(apiKey).digest("hex").slice(0, 16);
@@ -12,7 +13,7 @@ export async function tmsFor(tenant: string): Promise<TmsClient> {
   if (!c) {
     const row = await one("select api_key from tenants where id=$1", [tenant]);
     if (!row) throw new Error("Unknown tenant");
-    c = new TmsClient(config.tmsBaseUrl, row.api_key);
+    c = new TmsClient(config.tmsBaseUrl, row.api_key, new RateLimiter(28, 10, 60_000, true));
     clients.set(tenant, c);
   }
   return c;

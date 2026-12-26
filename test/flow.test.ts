@@ -195,3 +195,19 @@ test("the agent is silent while the desk has the chat", async () => {
   assert.deepEqual(await handleMessage(c.id, "tomorrow morning"), []);
   assert.equal((await handleMessage(c.id, "STOP")).length, 1);
 });
+
+test("'yes' and at once 'no wait, Tuesday': the yes is not booked", async () => {
+  const c = await w.chat();
+  await handleMessage(c.id, "tomorrow morning");
+  await Promise.all([handleMessage(c.id, "yes"), handleMessage(c.id, "no wait, wednesday evening instead")]);
+  assert.equal(w.writes(c.awb).length, 0);
+  await handleMessage(c.id, "yes");
+  assert.deepEqual(w.writes(c.awb).map((x) => x.body.slot), ["evening"]);
+});
+
+test("'yes' and at once 'thanks' still books", async () => {
+  const c = await w.chat();
+  await handleMessage(c.id, "tomorrow morning");
+  await Promise.all([handleMessage(c.id, "yes"), handleMessage(c.id, "thanks")]);
+  assert.equal(w.writes(c.awb, "reattempt").length, 1);
+});

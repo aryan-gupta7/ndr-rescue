@@ -4,8 +4,9 @@ import { say } from "./agent/copy.ts";
 import { newState, LANGS, type Action, type Lang, type State } from "./agent/types.ts";
 import { understand } from "./agent/understand.ts";
 import { llmUsage } from "./agent/llm.ts";
+import { readByRules } from "./agent/rules.ts";
 import { brandFor, shortestWait } from "./brands.ts";
-import { clock } from "./clock.ts";
+import { clock, istDate } from "./clock.ts";
 import { all, one, type Row } from "./db.ts";
 import { logEvent } from "./events.ts";
 import { tmsFor } from "./tenants.ts";
@@ -109,7 +110,24 @@ export async function toOps(id: string, why: string) {
 // ---- Handling a customer message ----------------------------------------------------------------
 
 /** Saves the message, acts on it (including the TMS write), and returns what we replied. */
-export const handleMessage = (id: string, text: string, clientId: string | null = null) => inOrder(id, () => handle(id, text, clientId));
+export function handleMessage(id: string, text: string, clientId: string | null = null): Promise<string[]> {
+  waiting.set(id, [...(waiting.get(id) ?? []), text]);
+  return inOrder(id, async () => {
+    const rest = (waiting.get(id) ?? []).slice(1);
+    if (rest.length) waiting.set(id, rest);
+    else waiting.delete(id);
+    return handle(id, text, clientId);
+  });
+}
+
+/** Texts that arrived while an earlier one was still being read. "Yes", then "no wait, Tuesday" must not book the yes. */
+const waiting = new Map<string, string[]>();
+/** Chats where someone at the desk has just clicked "take over". */
+export const deskTaking = new Set<string>();
+const takenBack = (id: string) => (waiting.get(id) ?? []).some((t) => {
+  const r = readByRules(t);
+  return r.optOut || r.human || r.no || r.doubt || !!r.cancel || r.dayRefused || r.dayOffset !== null || !!r.slot;
+});
 
 async function handle(id: string, text: string, clientId: string | null): Promise<string[]> {
   let c = await load(id);
@@ -155,15 +173,28 @@ async function handle(id: string, text: string, clientId: string | null): Promis
     return keep(await send(c, "agent", say("handover", lang)));
   }
 
-  // A confirmed write is still on its way to the TMS. Don't start a second one.
-  if (!reading.optOut && !reading.human && (await writeInFlight(id))) {
-    if (reading.no || reading.cancel || reading.dayRefused || reading.dayOffset !== null || reading.slot) await saveState(id, { ...state, changedMind: true });
-    return keep(await send(c, "agent", say("write_delayed", lang)));
+  // A confirmed write is still on its way to the TMS, and the customer now says something else: stop it.
+  // If it had landed after all, the next write reads the shipment first and finds it.
+  const inFlight = await writeInFlight(id);
+  if (inFlight && !reading.optOut) {
+    const p = inFlight.payload as Action;
+    const other = !!reading.cancel || reading.dayRefused || (reading.no && !reading.yes) || (p.kind === "reattempt" && ((reading.dayOffset !== null && istDate(reading.dayOffset) !== p.date) || (!!reading.slot && reading.slot !== p.slot)));
+    if (other) await cancelPending(id, "Customer changed their mind");
   }
+  // Otherwise don't start a second one.
+  if (!reading.optOut && !reading.human && (await writeInFlight(id))) return keep(await send(c, "agent", say("write_delayed", lang)));
 
   const f = facts(c);
   const pin = await checkPincode(c, reading.pincode);
   const d = decide(state, reading, f, lang, pin);
+  if (d.action && d.action.kind !== "opt_out") {
+    // Reading can take seconds. Has the customer or the desk moved on since?
+    if (takenBack(id)) {
+      await logEvent(id, "agent", "message_read", "Not acted on: the customer has already written something else");
+      return [];
+    }
+    if (deskTaking.has(id)) return []; // the takeover is next in the queue
+  }
   await logEvent(id, "agent", "message_read", `Read by ${by}${d.action ? `, confirmed: ${d.action.kind}` : d.state.pending ? `, read back: ${d.state.pending.kind}` : ""}`);
   if (!d.action) await saveState(id, d.state);
 
@@ -183,7 +214,7 @@ async function handle(id: string, text: string, clientId: string | null): Promis
   return sent;
 }
 
-const writeInFlight = (id: string) => one("select 1 from writes where conversation_id=$1 and status='pending'", [id]);
+const writeInFlight = (id: string) => one("select payload from writes where conversation_id=$1 and status='pending'", [id]);
 const keep = (t: string | null) => (t ? [t] : []);
 const saveState = (id: string, s: State) => one("update conversations set state=$2 where id=$1", [id, JSON.stringify(s)]);
 
@@ -225,7 +256,6 @@ async function finish(c: Row, s: State, action: Action, lang: Lang, result: Writ
     const text = afterWrite(s, action, facts(c), lang, result.shipment?.payment_link ?? "");
     await saveState(c.id, s);
     await applyOutcome(c.id, action);
-    if (s.changedMind) await toOps(c.id, "Customer may have changed their mind while the TMS was slow");
     return send(c, "agent", text);
   }
   if (result.status === "pending") return send(c, "agent", say("write_delayed", lang));

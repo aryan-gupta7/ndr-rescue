@@ -10,7 +10,7 @@ import { config } from "../config.ts";
 import { all, one, type Row } from "../db.ts";
 import { logEvent } from "../events.ts";
 import { ATTENTION, metrics } from "../metrics.ts";
-import { deskWrote, giveBack, hasOptedOut, inOrder, openConversation, send, shipmentFor } from "../orchestrator.ts";
+import { deskWrote, giveBack, hasOptedOut, deskTaking, inOrder, openConversation, send, shipmentFor } from "../orchestrator.ts";
 import { tmsFor } from "../tenants.ts";
 import { cancelPending, requestWrite } from "../writeback.ts";
 import { bad, clientId } from "./errors.ts";
@@ -147,8 +147,13 @@ export function consoleRoutes(app: FastifyInstance) {
     /** Runs one desk action in the conversation's queue, then returns the fresh detail. */
     const act = (path: string, job: (c: Row, body: any) => Promise<unknown>) =>
       desk.post<Id>(`${base}/:id/${path}`, async (req) => {
-        await load(req.params.id);
-        await inOrder(req.params.id, async () => job(await load(req.params.id), req.body ?? {}));
+        const { id } = await load(req.params.id);
+        if (path === "takeover") deskTaking.add(id);
+        try {
+          await inOrder(id, async () => job(await load(id), req.body ?? {}));
+        } finally {
+          if (path === "takeover") deskTaking.delete(id);
+        }
         return detail(req.params.id);
       });
 

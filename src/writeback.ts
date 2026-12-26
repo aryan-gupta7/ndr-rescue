@@ -88,6 +88,7 @@ export async function sendWrite(row: Row, tms: TmsClient, priority: Priority): P
         if (after.awb === row.awb && hasEffect(after, action)) return await done(after);
         const check = await tms.shipment(row.awb, priority, until);
         if (hasEffect(check, action)) return await done(check, "confirmed on re-read");
+        if (action.kind === "opt_out") throw new TmsError("WRONG_RESULT", "The TMS accepted the opt-out but the shipment does not show it", 200, true); // keep trying
         return await fail("WRONG_RESULT", "The TMS accepted the write but the shipment does not show it", "unknown");
       } catch (e) {
         const pause = tms.backoff(i);
@@ -124,7 +125,9 @@ function whyBlocked(s: Shipment, a: Action, override: boolean): [string, string]
   if (s.status === "DELIVERED") return ["DELIVERED", "Shipment is already delivered"];
   if (a.kind === "reattempt" && dateProblem(a.date, a.slot)) return ["SLOT_PASSED", `${a.date} ${a.slot} can no longer be booked`];
   // A slot in the past is the failed attempt this NDR is about, not a live booking.
-  if (s.next_attempt && offsetOf(s.next_attempt.date) >= 0 && !override && (a.kind === "reattempt" || a.kind === "rto"))
+  const days = s.next_attempt ? offsetOf(s.next_attempt.date) : -1;
+  const failedToday = s.status === "NDR" && days === 0;
+  if (s.next_attempt && days >= 0 && !failedToday && !override && (a.kind === "reattempt" || a.kind === "rto"))
     return ["ALREADY_SCHEDULED", `Already booked for ${s.next_attempt.date} ${s.next_attempt.slot}`];
   return null;
 }

@@ -56,3 +56,20 @@ test("limiter: never over the limit, and chat goes before background", async () 
   assert.deepEqual(order.slice(0, 5), ["background", "background", "background", "chat", "chat"]);
   for (const t of times) assert.ok(times.filter((x) => x >= t && x < t + 290).length <= 5);
 });
+
+test("a long pause does not hold a customer past their own deadline", async () => {
+  const l = new RateLimiter(28, 10);
+  l.pause(60_000);
+  const t = Date.now();
+  assert.equal(await l.acquire("chat", Date.now() + 300), false);
+  assert.ok(Date.now() - t < 1000);
+});
+
+test("after a restart, polling sits out the first window and chat does not", async () => {
+  const l = new RateLimiter(28, 10, 300, true);
+  const t = Date.now();
+  assert.equal(await l.acquire("chat"), true);
+  assert.ok(Date.now() - t < 100);
+  await l.acquire("background");
+  assert.ok(Date.now() - t >= 290);
+});
