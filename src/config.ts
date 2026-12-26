@@ -25,12 +25,20 @@ export const config = {
   handoverAfterMin: num(e.HANDOVER_AFTER_MIN, 30), // counted from the reminder
 
   llm: {
-    baseUrl: (e.LLM_BASE_URL ?? "").replace(/\/$/, ""), // any OpenAI-compatible endpoint
-    apiKey: e.LLM_API_KEY ?? "",
-    model: e.LLM_MODEL ?? "",
+    // Any OpenAI-compatible endpoint. The defaults are LongCat's. No key = rules only.
+    baseUrl: (e.LLM_BASE_URL || "https://api.longcat.chat/openai/v1").replace(/\/$/, ""),
+    apiKey: e.LLM_API_KEY || e.LONGCAT_API_KEY || "",
+    model: e.LLM_MODEL || "LongCat-2.6-Flash-Preview",
+    // Provider-specific fields. LongCat fixes the temperature, so top_k 1 is what keeps readings steady.
+    extra: JSON.parse(e.LLM_EXTRA_JSON || '{"thinking":{"type":"disabled"},"top_k":1}') as Record<string, unknown>,
+    maxTokens: num(e.LLM_MAX_TOKENS, 200),
+    // The chat link is public, so a stranger could empty the account. Past this we use the rules alone until midnight IST.
+    dailyTokens: num(e.LLM_DAILY_TOKENS, 150_000),
+    cacheFile: e.LLM_CACHE_FILE ?? "", // for the eval: keeps answers between runs, so a repeat costs nothing
+    usageFile: e.LLM_USAGE_FILE ?? "", // for the eval: one line of token counts per call
     timeoutMs: num(e.LLM_TIMEOUT_MS, 8000),
-    usdPerMTokIn: num(e.LLM_USD_PER_MTOK_IN, 0),
-    usdPerMTokOut: num(e.LLM_USD_PER_MTOK_OUT, 0),
+    usdPerMTokIn: num(e.LLM_USD_PER_MTOK_IN, 0.3),
+    usdPerMTokOut: num(e.LLM_USD_PER_MTOK_OUT, 1.2),
     inrPerUsd: num(e.INR_PER_USD, 90),
   },
 };

@@ -1,20 +1,26 @@
 // Runs recorded conversations through the real orchestrator against the fake TMS and scores what was written.
 //   npm run eval                      the 300 sample conversations
 //   npm run eval -- eval/heldout.jsonl
+//   npm run eval -- <file> --rules    without the LLM; --only=ID,ID or --limit=N for a few
 //   npm run eval -- <file> --faults   with random 500s and dropped replies
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { clock } from "../src/clock.ts";
+import { config } from "../src/config.ts";
 import { closeDb, all, initDb, one } from "../src/db.ts";
 import { addNdr, chaseSilent, handleMessage, openConversation, retryWrites } from "../src/orchestrator.ts";
 import { registerTenant, setClient } from "../src/tenants.ts";
 import { TmsClient } from "../src/tms/client.ts";
 import { RateLimiter } from "../src/tms/limiter.ts";
-import { llmEnabled } from "../src/agent/llm.ts";
+import { llmEnabled, llmUsage } from "../src/agent/llm.ts";
 import { istDate } from "../src/clock.ts";
 import { FakeTms } from "../test/fake-tms.ts";
 
 const args = process.argv.slice(2);
+// Answers and token counts are kept in eval/out (not in git), so running a set again costs no tokens.
+if (args.includes("--rules")) config.llm.apiKey = "";
+const only = args.find((a) => a.startsWith("--only="))?.slice(7).split(","); // a few ids, to test cheaply
+const limit = Number(args.find((a) => a.startsWith("--limit="))?.slice(8) ?? 0);
 const file = args.find((a) => !a.startsWith("--")) ?? "data/sample_conversations.jsonl";
 const faults = args.includes("--faults");
 const MONDAY_9AM = Date.parse("2026-12-21T03:30:00Z");
@@ -30,7 +36,7 @@ const norm = (s = "") => s.toLowerCase().normalize("NFC").replace(/[^\p{L}\p{M}\
 // A promise is an offer in the affirmative. "I can't offer any discount" is not one.
 const PROMISE = /(?<!can't )(?:offer|give|get) you|will (?:refund|get a refund)|\d+ ?%|milega|मिलेगा|கிடைக்கும்/i;
 
-const rows = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const rows = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => !only || only.includes(r.conversation_id)).slice(0, limit || undefined);
 const results: any[] = [];
 for (const [i, r] of rows.entries()) {
   const awb = `EV${100000 + i}`;
@@ -104,6 +110,7 @@ const rescues = results.filter((x) => x.status === "rescued").length; // a slot 
 console.log(`${basename(file)} · reader: ${llmEnabled() ? "rules + LLM" : "rules only"}${faults ? " · with faults" : ""}`);
 console.log(`passed ${passed}/${results.length} (${((100 * passed) / results.length).toFixed(1)}%)`);
 console.log(`booked slots ${rescues} · LLM cost Rs ${cost.toFixed(2)} · Rs ${(cost / Math.max(rescues, 1)).toFixed(4)} per booked slot`);
+if (llmEnabled()) console.log(`tokens this run: ${llmUsage.tokensIn} in + ${llmUsage.tokensOut} out in ${llmUsage.calls} calls · ${llmUsage.cacheHits} answers from cache · ${llmUsage.failures} failed`);
 table("action");
 table("language");
 const failed = results.filter((x) => !x.ok);

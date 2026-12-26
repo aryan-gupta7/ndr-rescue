@@ -29,11 +29,40 @@ export async function understand(text: string, state: State, c: { customerName: 
 
   const r = await readByLlm(maskForLlm(text, c.customerName), questionLabel(state, c.reason));
   if (!r) return { reading: rules, by: "rules", costInr: 0 };
+  return { reading: merge(rules, r.reading, !!state.pending), by: "llm", costInr: r.costInr };
+}
+
+/**
+ * Two readings of one message, field by field. The rules only speak up when they recognise the exact words, so a day,
+ * a slot or an opt-out they found stands. The model is better at what the customer means, so intent is mostly its call.
+ * Where a mistake cannot be undone, both have to fit.
+ */
+export function merge(rules: Reading, llm: Reading, pending: boolean): Reading {
+  const aside = llm.offTopic && !llm.wantsDelivery && !rules.slot; // "will it rain tomorrow?" is not a delivery day
+  const dayOffset = aside ? null : (rules.dayOffset ?? (rules.dayRefused ? null : llm.dayOffset));
+  const slot = rules.slot ?? llm.slot;
+  const saysWhen = dayOffset !== null || slot !== null;
+  const wantsDelivery = rules.wantsDelivery || llm.wantsDelivery;
+  // The rules saw "don't return it" or "I want it": never offer a return on the model's word alone.
+  const cancel = llm.cancel && !rules.cancel && rules.wantsDelivery ? null : llm.cancel;
   return {
-    // Safety flags count if either reader saw them. Everything else is the LLM's reading, read back to the customer before we act.
-    // A yes triggers a write, so the model cannot give one alone: the rules must find no "no" and no doubt in the text.
-    reading: { ...r.reading, yes: r.reading.yes && !rules.no && !rules.doubt, doubt: rules.doubt, plainYes: rules.plainYes, familyOrdered: rules.familyOrdered, hello: rules.hello, askOrder: rules.askOrder, askWho: rules.askWho, needsDesk: rules.needsDesk, dayRefused: rules.dayRefused && r.reading.dayOffset === null, optOut: r.reading.optOut || rules.optOut, priceAsk: r.reading.priceAsk || rules.priceAsk, lang: rules.lang === "hi" || rules.lang === "ta" ? rules.lang : (r.reading.lang ?? rules.lang) },
-    by: "llm",
-    costInr: r.costInr,
+    ...rules, // everything about addresses comes from here: the model never sees them
+    lang: rules.lang === "hi" || rules.lang === "ta" ? rules.lang : (llm.lang ?? rules.lang),
+    // Final, so the model alone is enough only when nothing else in the message speaks against it.
+    optOut: rules.optOut || (llm.optOut && !llm.abuse && !rules.abuse && !wantsDelivery && !saysWhen),
+    abuse: rules.abuse || llm.abuse,
+    human: rules.human || (llm.human && !saysWhen),
+    // A yes triggers a write. The model may recognise one, but not against a "no" or a doubt the rules found.
+    yes: rules.yes || (pending && llm.yes && !rules.no && !rules.doubt),
+    // "No cashback, still switch it to online" has a "no" in it, but not to our question.
+    no: (rules.no && !(llm.prepaid && !llm.no)) || (pending && llm.no),
+    cancel,
+    prepaid: llm.prepaid || (rules.prepaid && !llm.cancel),
+    priceAsk: llm.priceAsk || (rules.priceAsk && !llm.prepaid && !llm.cancel),
+    offTopic: llm.offTopic,
+    thanks: rules.thanks || llm.thanks,
+    addressWrong: rules.addressWrong || llm.addressWrong,
+    addressOk: rules.addressOk || llm.addressOk,
+    wantsDelivery, dayOffset, slot,
   };
 }
