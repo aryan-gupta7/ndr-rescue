@@ -8,6 +8,7 @@ import { maskAddress } from "./agent/mask.ts";
 
 export type WriteResult =
   | { status: "done"; shipment: Shipment | null }
+  | { status: "cancelled" } // the customer or the desk stopped it between two tries
   | { status: "pending" } // temporary fault: the worker keeps trying with the same key
   | { status: "failed"; code: string; message: string };
 
@@ -42,7 +43,7 @@ export async function planRetries() {
 }
 
 /** Records the write in the outbox, then tries to send it. */
-export async function requestWrite(conv: Row, action: Action, by: "agent" | "ops", tms: TmsClient, o: { override?: boolean; onSaved?: () => Promise<unknown> } = {}): Promise<WriteResult> {
+export async function requestWrite(conv: Row, action: Action, by: "agent" | "ops", tms: TmsClient, o: { override?: boolean; onSaved?: () => Promise<unknown>; stop?: () => boolean } = {}): Promise<WriteResult> {
   // The key names the shipment, the NDR and which request this is. It is saved before the first
   // attempt, so every retry (even after a restart) reuses it. The AWB must be in it: the TMS
   // answers a reused key with the first shipment's result, whatever AWB is in the URL.
@@ -55,11 +56,11 @@ export async function requestWrite(conv: Row, action: Action, by: "agent" | "ops
   if (!row) return { status: "failed", code: "ALREADY_SCHEDULED", message: "A re-attempt is already booked for this NDR" };
   retryBy(Date.now() + 60_000); // in case this process fails before it has an answer
   await o.onSaved?.(); // the yes is now safe in the outbox
-  return sendWrite(row, tms, "chat");
+  return sendWrite(row, tms, "chat", o.stop);
 }
 
 /** Sends one outbox row. Safe to call again for the same row. */
-export async function sendWrite(row: Row, tms: TmsClient, priority: Priority): Promise<WriteResult> {
+export async function sendWrite(row: Row, tms: TmsClient, priority: Priority, stop?: () => boolean): Promise<WriteResult> {
   const action = row.payload as Action;
   const until = Date.now() + WAIT_MS;
   // "unknown" keeps the one-booking index in force, because the write may have landed.
@@ -80,6 +81,11 @@ export async function sendWrite(row: Row, tms: TmsClient, priority: Priority): P
       // or our last try may have worked and only its reply was lost.
       const now = await tms.shipment(row.awb, priority, until);
       if (hasEffect(now, action)) return await done(now, i || row.attempts ? "found in place on re-read" : "already in place");
+      if (i && stop?.()) {
+        await one("update writes set status='cancelled', last_error='Customer changed their mind' where id=$1", [row.id]);
+        await logEvent(row.conversation_id, "system", `${row.kind}_cancelled`, "Customer changed their mind");
+        return { status: "cancelled" };
+      }
       const blocked = whyBlocked(now, action, row.override);
       if (blocked) return await fail(blocked[0], blocked[1]);
       try {

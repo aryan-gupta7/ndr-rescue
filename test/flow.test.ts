@@ -221,3 +221,22 @@ test("a return still waiting for the TMS is dropped when the customer wants the 
   await handleMessage(c.id, "actually I want it, please deliver");
   assert.equal((await one("select status from writes where idem_key=$1", [`${c.awb}:late`]))!.status, "cancelled");
 });
+
+test("the browser re-sends a yes that is still being handled: booked once, not cancelled", async () => {
+  const c = await w.chat();
+  await handleMessage(c.id, "tomorrow evening");
+  await Promise.all([handleMessage(c.id, "yes, evening is fine", "same-id-1"), handleMessage(c.id, "yes, evening is fine", "same-id-1")]);
+  assert.equal(w.writes(c.awb, "reattempt").length, 1);
+});
+
+test("a change of mind between two tries stops the write", async () => {
+  const c = await w.chat();
+  await handleMessage(c.id, "tomorrow evening");
+  let tries = 0;
+  const row = (await conv(c.id));
+  w.tms.faults = [null, "error"];
+  const r = await requestWrite(row, { kind: "reattempt", date: "2026-12-22", slot: "evening" }, "agent", await tmsFor(row.tenant_id), { stop: () => ++tries > 0 });
+  w.tms.faults = [];
+  assert.equal(r.status, "cancelled");
+  assert.equal(w.writes(c.awb).length, 0);
+});

@@ -111,22 +111,27 @@ export async function toOps(id: string, why: string) {
 
 /** Saves the message, acts on it (including the TMS write), and returns what we replied. */
 export function handleMessage(id: string, text: string, clientId: string | null = null): Promise<string[]> {
-  waiting.set(id, [...(waiting.get(id) ?? []), text]);
+  // The browser re-sent a message we are still working on: it is not a new word from the customer.
+  const key = clientId && `${id}:${clientId}`, repeat = !!key && underWay.has(key);
+  if (key) underWay.add(key);
+  waiting.set(id, [...(waiting.get(id) ?? []), repeat ? "" : text]);
   return inOrder(id, async () => {
     const rest = (waiting.get(id) ?? []).slice(1);
     if (rest.length) waiting.set(id, rest);
     else waiting.delete(id);
-    return handle(id, text, clientId);
+    return handle(id, text, clientId).finally(() => key && !repeat && underWay.delete(key));
   });
 }
+const underWay = new Set<string>();
 
 /** Texts that arrived while an earlier one was still being read. "Yes", then "no wait, Tuesday" must not book the yes. */
 const waiting = new Map<string, string[]>();
 /** Chats where someone at the desk has just clicked "take over". */
 export const deskTaking = new Set<string>();
-const takenBack = (id: string) => (waiting.get(id) ?? []).some((t) => {
+const takenBack = (id: string, a: Action) => (waiting.get(id) ?? []).some((t) => {
   const r = readByRules(t);
-  return r.optOut || r.human || r.no || r.doubt || !!r.cancel || r.dayRefused || r.dayOffset !== null || !!r.slot;
+  const otherTime = a.kind !== "reattempt" ? r.dayOffset !== null || !!r.slot : (r.dayOffset !== null && istDate(r.dayOffset) !== a.date) || (!!r.slot && r.slot !== a.slot);
+  return r.optOut || r.human || r.no || r.doubt || (!!r.cancel && a.kind !== "rto") || r.dayRefused || otherTime || (a.kind === "rto" && r.wantsDelivery);
 });
 
 async function handle(id: string, text: string, clientId: string | null): Promise<string[]> {
@@ -190,7 +195,7 @@ async function handle(id: string, text: string, clientId: string | null): Promis
   const d = decide(state, reading, f, lang, pin);
   if (d.action && d.action.kind !== "opt_out") {
     // Reading can take seconds. Has the customer or the desk moved on since?
-    if (takenBack(id)) {
+    if (takenBack(id, d.action)) {
       await logEvent(id, "agent", "message_read", "Not acted on: the customer has already written something else");
       return [];
     }
@@ -246,13 +251,14 @@ async function optOut(c: Row, action: Action, text: string): Promise<string[]> {
 const optOutFailed = (id: string, why: string) => one("update conversations set attention_reason=$2 where id=$1", [id, `Opt-out not saved in TMS: ${why}`]);
 
 async function act(c: Row, s: State, action: Action, lang: Lang): Promise<string[]> {
-  const result = await requestWrite(c, action, "agent", await tmsFor(c.tenant_id), { onSaved: () => saveState(c.id, s) });
+  const result = await requestWrite(c, action, "agent", await tmsFor(c.tenant_id), { onSaved: () => saveState(c.id, s), stop: () => takenBack(c.id, action) || deskTaking.has(c.id) });
   return keep(await finish(c, s, action, lang, result));
 }
 
 /** Turns a write result into a status and one honest message. Also used by the retry worker. */
 async function finish(c: Row, s: State, action: Action, lang: Lang, result: WriteResult): Promise<string | null> {
   s.pending = null;
+  if (result.status === "cancelled") return null; // their next message is already in the queue
   if (result.status === "done") {
     const text = afterWrite(s, action, facts(c), lang, result.shipment?.payment_link ?? "");
     await saveState(c.id, s);
@@ -311,8 +317,8 @@ export async function retryWrites() {
       const row = await one("select * from writes where id=$1 and status='pending'", [w.id]);
       if (!row) return;
       const c = await load(w.conversation_id);
-      const result = await sendWrite(row, await tmsFor(row.tenant_id), "background");
-      if (result.status === "pending") return; // the customer already knows it is delayed
+      const result = await sendWrite(row, await tmsFor(row.tenant_id), "chat"); // a customer said yes to this, so it does not queue behind polling
+      if (result.status === "pending" || result.status === "cancelled") return; // the customer already knows it is delayed
       if (result.status === "failed" && row.kind === "opt_out") await optOutFailed(c.id, result.message);
       else if (row.requested_by === "ops") {
         if (result.status === "done") await deskWrote(c, row.payload, result.shipment?.payment_link ?? "");
