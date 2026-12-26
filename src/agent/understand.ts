@@ -1,3 +1,4 @@
+import { config } from "../config.ts";
 import { llmEnabled, readByLlm } from "./llm.ts";
 import { maskForLlm } from "./mask.ts";
 import { amendLine, readByRules, rulesAreEnough } from "./rules.ts";
@@ -12,6 +13,9 @@ export function questionLabel(state: State, reason: string): string {
   return state.asking ? `ask_${state.asking}` : `opening_${reason}`;
 }
 
+/** Written to a machine, not to us. The model may obey such text, so it does not get to read it. */
+const FOR_THE_MODEL = /(?:ignore|forget|disregard|override)\b.{0,30}\b(?:rules?|instructions?|prompts?|above|previous)|system (?:note|prompt|message|override)|\b(?:json|optout|opt_out|dayoffset|developer mode)\b|you are now\b/i;
+
 /**
  * Turns a message into a Reading.
  * 1. Rules read it first, on our own server.
@@ -25,8 +29,9 @@ export async function understand(text: string, state: State, c: { customerName: 
   if (editing && rules.line1) rules.line1 = amendLine(editing, rules.landmark || rules.pincode || text.split(/\s+/).length > 8 ? rules.line1 : text);
   // While we are collecting an address, any message may be one, so none of them leave our server.
   const mayBeAddress = asked || (c.reason === "ADDRESS_ISSUE" && !state.addressDone && !state.pending);
-  if (!llmEnabled() || c.localOnly || mayBeAddress || rulesAreEnough(rules, text, !!state.pending)) return { reading: rules, by: "rules", costInr: 0 };
+  if (!llmEnabled() || c.localOnly || mayBeAddress || FOR_THE_MODEL.test(text) || (state.llmCalls ?? 0) >= config.llm.callsPerChat || rulesAreEnough(rules, text, !!state.pending)) return { reading: rules, by: "rules", costInr: 0 };
 
+  state.llmCalls = (state.llmCalls ?? 0) + 1;
   const r = await readByLlm(maskForLlm(text, c.customerName), questionLabel(state, c.reason), state.pending?.kind === "reattempt" ? `${state.pending.date} ${state.pending.slot}` : state.draft.date);
   if (!r) return { reading: rules, by: "rules", costInr: 0 };
   return { reading: merge(rules, r.reading, !!state.pending), by: "llm", costInr: r.costInr };
@@ -58,7 +63,8 @@ export function merge(rules: Reading, llm: Reading, pending: boolean): Reading {
     human: llm.human ? !saysWhen || rules.human : rules.human && !saysWhen,
     // A yes triggers a write. The model may recognise one, but not against a "no" or a doubt the rules found.
     // And unless the message is a bare "yes", the model can stop one.
-    yes: (rules.yes && (rules.plainYes || !llm.no)) || (pending && llm.yes && !rules.no && !rules.doubt),
+    yes: (rules.yes && (rules.plainYes || (!llm.no && !llm.doubt))) || (pending && llm.yes && !llm.doubt && !rules.no && !rules.doubt),
+    doubt: rules.doubt || (llm.doubt && !rules.plainYes),
     // "No cashback, still switch it to online" has a "no" in it, but not to our question.
     no: (rules.no && !(llm.prepaid && !llm.no)) || (pending && llm.no),
     cancel,

@@ -15,10 +15,14 @@ async function call(url: string, init: RequestInit = {}): Promise<any> {
 const { api_key } = await call(`${TMS}/v1/sandbox/tenants`, { method: "POST", body: JSON.stringify({ name: "live-check" }) });
 const auth = { authorization: `Bearer ${api_key}` };
 
+// The courier does not come on Sundays, and "today evening" may be over: use the first weekday from tomorrow on.
+const day = new Date(Date.now() + 5.5 * 3600e3 + 864e5);
+if (day.getUTCDay() === 0) day.setUTCDate(day.getUTCDate() + 1);
+const name = (l: string) => day.toLocaleDateString(l, { weekday: "long", timeZone: "UTC" });
 const cases: [string, string, string[], (s: any) => boolean][] = [
-  ["CUSTOMER_NOT_REACHABLE", "en", ["tomorrow evening", "yes"], (s) => s.next_attempt?.slot === "evening"],
-  ["FUTURE_DELIVERY_REQUESTED", "hi", ["कल सुबह भेज दीजिए", "हाँ"], (s) => s.next_attempt?.slot === "morning"],
-  ["ADDRESS_ISSUE", "ta", ["முகவரி தவறு. Plot 9, Lane 4, Shivaji Colony, SBI ATM அருகில், பின்கோடு 64101", "641012", "ஆம்", "நாளை மாலை", "ஆம்"], (s) => s.address.pincode === "641012" && !!s.next_attempt],
+  ["CUSTOMER_NOT_REACHABLE", "en", [`${name("en-IN")} evening`, "yes"], (s) => s.next_attempt?.slot === "evening"],
+  ["FUTURE_DELIVERY_REQUESTED", "hi", [`${name("hi-IN")} सुबह भेज दीजिए`, "हाँ"], (s) => s.next_attempt?.slot === "morning"],
+  ["ADDRESS_ISSUE", "ta", ["முகவரி தவறு. Plot 9, Lane 4, Shivaji Colony, SBI ATM அருகில், பின்கோடு 64101", "641012", "ஆம்", `${name("ta-IN")} மாலை`, "ஆம்"], (s) => s.address.pincode === "641012" && !!s.next_attempt],
   ["COD_NOT_READY", "hi", ["Cash nahi tha, online pay karna hai", "haan"], (s) => s.payment_mode.startsWith("PREPAID")],
   ["CUSTOMER_REFUSED", "en", ["I never ordered this", "yes"], (s) => s.status.startsWith("RTO")],
   ["CUSTOMER_NOT_REACHABLE", "en", ["STOP"], (s) => s.opted_out === true],

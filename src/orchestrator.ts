@@ -3,6 +3,7 @@ import { afterWrite, decide, opening, resume, SOFT_HANDOVER, type Facts, type Pi
 import { say } from "./agent/copy.ts";
 import { newState, LANGS, type Action, type Lang, type State } from "./agent/types.ts";
 import { understand } from "./agent/understand.ts";
+import { llmUsage } from "./agent/llm.ts";
 import { brandFor, shortestWait } from "./brands.ts";
 import { clock } from "./clock.ts";
 import { all, one, type Row } from "./db.ts";
@@ -126,6 +127,7 @@ async function handle(id: string, text: string, clientId: string | null): Promis
 
   const state = c.state as State;
   const { reading, by, costInr } = await understand(text, state, { customerName: c.customer_name, reason: c.reason_code, localOnly: deskHasIt });
+  if (costInr) await one("insert into llm_days (day, tokens) values ($1,$2) on conflict (day) do update set tokens=greatest(llm_days.tokens, excluded.tokens)", [llmUsage.day, llmUsage.today]);
   const lang: Lang = reading.lang ?? c.lang;
   if (lang !== c.lang || costInr) {
     if (lang !== c.lang) await logEvent(id, "agent", "language_changed", `${c.lang} to ${lang}`);

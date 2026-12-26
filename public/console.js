@@ -128,7 +128,7 @@ function renderMetrics(m) {
     // label, value, small print, bad
     ['Rescued', m.rescued, `of ${m.contacted} contacted`],
     ['Rescue rate', orDash(m.rescue_rate_pct, percent)],
-    ['Cost per rescue', orDash(m.cost_per_rescue_inr, rupees), m.ai_on ? `AI only, limit Rs ${COST_LIMIT_INR}` : 'no AI model connected', m.cost_per_rescue_inr > COST_LIMIT_INR],
+    ['Cost per rescue', orDash(m.cost_per_rescue_inr, rupees), m.ai === 'on' ? `AI only, limit Rs ${COST_LIMIT_INR}` : m.ai === 'off' ? 'no AI model connected' : `AI ${m.ai}, rules only`, m.cost_per_rescue_inr > COST_LIMIT_INR || m.ai.startsWith('paused')],
     ['Contacted within 30 min', orDash(m.contacted_within_30m_pct, percent)],
     ['Needs attention', m.needs_attention, '', m.needs_attention > 0],
     ['Median time to resolve', orDash(m.median_resolve_min, minutes)],

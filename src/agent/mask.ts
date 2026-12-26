@@ -8,6 +8,8 @@ const TIME = /^\d{1,2}(?:[ap]m|st|nd|rd|th|baje|bje|hrs?)$/i;
 // Capitalised words that carry meaning and are nobody's name.
 const PLAIN = new Set("i ok okay yes no stop cod upi rto otp sms kal aaj subah shaam dopahar today tomorrow morning afternoon evening sunday monday tuesday wednesday thursday friday saturday cancel return please".split(" "));
 
+const NOT_NAMES = new Set("he she it this that who someone somebody everyone nobody we you they there home delivery parcel order address courier payment cash online money bhai bhaiya sir madam evening ghar koi woh wo ye yeh main maine mujhe aap tum hum isko usko day time noon night parso shift office work wife husband brother sister son daughter mother father mom dad maid guard neighbour neighbor watchman".split(" "));
+
 /**
  * Removes personal data before text leaves our server. Fails closed: every number of 3+ digits, every
  * code that mixes letters and digits, and every capitalised word inside a sentence goes, known or not.
@@ -23,6 +25,9 @@ export function maskForLlm(text: string, customerName: string): string {
   }
   // "Call my husband Ramesh": a capital inside a sentence is most likely a name. All-caps shouting is left alone.
   if (/[a-z]/.test(t)) t = t.replace(/(?<=[\p{L}\p{M}\d,\]]\s+)(?<!\[)\b[A-Z][a-z]+\b/gu, (m) => (PLAIN.has(m.toLowerCase()) ? m : "[NAME]"));
+  // Sentence starts and capitals: "Ramesh will collect it", "MY HUSBAND RAMESH".
+  t = t.replace(/(?:^|[.!?]\s+)([A-Z][\p{L}]+)(?=\s+(?:will|is|can|has|and|ko|se|ka|ke|ji|bhai|sir|kitta)\b)/gu, (m, n) => (PLAIN.has(n.toLowerCase()) || NOT_NAMES.has(n.toLowerCase()) ? m : m.replace(n, "[NAME]")));
+  t = t.replace(new RegExp(`\\b((?:my|mera|mere|meri|en) (?:husband|wife|brother|sister|son|daughter|friend|father|mother|bhai|pati|biwi)) (?!will\\b|is\\b|ko\\b|se\\b|has\\b|ordered\\b)([A-Z]\\p{L}+)`, "giu"), (m, who, n) => (/^\p{Lu}/u.test(n) && !PLAIN.has(n.toLowerCase()) ? `${who} [NAME]` : m));
   return t;
 }
 

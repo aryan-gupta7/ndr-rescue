@@ -1,4 +1,4 @@
-import { llmEnabled } from "./agent/llm.ts";
+import { llmState } from "./agent/llm.ts";
 import { all, one } from "./db.ts";
 import { ingestState } from "./ingest.ts";
 
@@ -34,7 +34,7 @@ export async function metrics() {
     needs_attention: n(c.needs_attention), backlog: n(c.backlog),
     median_resolve_min: c.median_min === null ? null : Math.round(Number(c.median_min) * 10) / 10,
     writes_failed: n(failed!.n), double_bookings: n(doubles!.n),
-    ai_on: llmEnabled(),
+    ai: llmState(),
     llm_cost_inr: Math.round(cost * 100) / 100,
     cost_per_rescue_inr: rescued ? Math.round((1000 * cost) / rescued) / 1000 : null,
     by_reason: await by("reason_code"), by_brand: await by("brand"), by_lang: await by("lang"), ingest: ingestState,

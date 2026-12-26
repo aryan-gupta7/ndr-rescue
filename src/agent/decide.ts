@@ -107,8 +107,11 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
       (p.kind !== "address" && (saysAddress || r.addressWrong)) ||
       (p.kind !== "prepaid" && p.kind !== "rto" && r.prepaid) ||
       (p.kind === "prepaid" && saysWhen && !r.yes);
+    // Asking for the return a second time counts as a yes: "If they insist, we mark RTO. Don't fight."
+    // The rules must have seen it too, so the model alone cannot send a parcel back.
+    const insists = !!r.cancel && r.cancelSure && !r.doubt && !r.familyOrdered;
     // A return cannot be undone, so it needs a yes with nothing else in it. "Yes, my brother ordered it" is not one.
-    if (p.kind === "rto" && !changesIt && !r.cancel && ((r.yes && !r.plainYes) || r.familyOrdered)) {
+    if (p.kind === "rto" && !changesIt && !insists && ((r.yes && !r.plainYes) || r.familyOrdered || r.cancel)) {
       s.pending = null;
       s.asking = "choice";
       return out(lead, t("which_one"));
@@ -124,8 +127,7 @@ export function decide(prev: State, r: Reading, f: Facts, lang: Lang, pin: PinCh
       s.confused = 0;
       return { state: s, replies: [], action: p };
     }
-    // Asking for the return a second time counts as a yes: "If they insist, we mark RTO. Don't fight."
-    if (p.kind === "rto" && r.cancel && !r.familyOrdered && !r.priceAsk) {
+    if (p.kind === "rto" && insists && !r.priceAsk) {
       s.pending = null;
       return { state: s, replies: [], action: p };
     }

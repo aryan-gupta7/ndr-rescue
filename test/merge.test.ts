@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { amendLine, readByRules } from "../src/agent/rules.ts";
-import { emptyReading, type Reading } from "../src/agent/types.ts";
+import { emptyReading, newState, type Reading } from "../src/agent/types.ts";
+import { decide } from "../src/agent/decide.ts";
+import { maskForLlm } from "../src/agent/mask.ts";
+import { clock } from "../src/clock.ts";
+import { MONDAY } from "./setup.ts";
 import { merge } from "../src/agent/understand.ts";
+
+clock.now = () => MONDAY;
 
 const llm = (r: Partial<Reading>): Reading => ({ ...emptyReading(), ...r });
 const both = (text: string, r: Partial<Reading>, pending = false) => merge(readByRules(text), llm(r), pending);
@@ -54,4 +60,29 @@ test("address: a building called Villa is kept, talk around the address is not",
 test("address: correcting one number keeps the rest of the line", () => {
   assert.equal(amendLine("Flat 305, Cyber Residency", "its flat 503, i typed it backwards"), "Flat 503, Cyber Residency");
   assert.equal(amendLine("Flat 9, Sai Heights", "nahi flat 9 nahi, Flat 19"), "Flat 19, Sai Heights");
+});
+
+const facts = { reason: "CUSTOMER_REFUSED", remark: "", cod: 499, prepaidAllowed: true, city: "Mumbai", line1: "", pincode: "400001" } as any;
+const answer = (pending: any, text: string, r: Partial<Reading>) =>
+  decide({ ...newState(), pending }, both(text, r, true), facts, "en", null).action;
+
+test("no return on a maybe, even when the model reads one", () => {
+  for (const t of ["not me, must be the roommate who bought it, let him decide", "I never ordered it, could be my flatmate though", "maine nahi kiya, padosi ka hoga, unse puchna padega", "hmm that thing is not mine"])
+    assert.equal(answer({ kind: "rto", reason: "Customer says not ordered" }, t, { cancel: "not_ordered" }), undefined, t);
+  assert.equal(answer({ kind: "rto", reason: "Customer says not ordered" }, "I told you, I never ordered this", { cancel: "not_ordered" })?.kind, "rto");
+});
+
+test("no booking on a condition, even when the model reads a yes", () => {
+  const p = { kind: "reattempt", date: "2026-12-22", slot: "morning" };
+  for (const t of ["works, provided my sister is home", "good, as long as it is before 10", "good so long as the lift is working", "chalega agar bhai ghar pe hua toh"])
+    assert.equal(answer(p, t, { yes: true }), undefined, t);
+  assert.equal(answer(p, "suits me", { yes: true, doubt: true }), undefined);
+  for (const t of ["suits me", "haan ji zaroor aana", "haan, bas time pe aana"]) assert.equal(answer(p, t, { yes: true })?.kind, "reattempt", t);
+});
+
+test("aana is 'but' in Tamil", () => assert.ok(readByRules("seri aana enakku konjam velai irukku").doubt));
+
+test("names at the start of a sentence or in capitals are masked", () => {
+  for (const t of ["Ramesh will collect it, come tomorrow", "Yes. Ramesh will be there", "CALL MY HUSBAND RAMESH TOMORROW"]) assert.doesNotMatch(maskForLlm(t, "Asha V"), /ramesh/i, t);
+  assert.equal(maskForLlm("Someone will be home tomorrow", "Asha V"), "Someone will be home tomorrow");
 });

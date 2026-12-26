@@ -97,6 +97,9 @@ create unique index if not exists one_live_agent_reattempt on writes (tenant_id,
   where kind = 'reattempt' and requested_by = 'agent' and status not in ('failed', 'cancelled');
 drop index if exists one_agent_reattempt; -- older version, which also counted cancelled writes
 
+-- Model tokens used per day, for the daily limit.
+create table if not exists llm_days (day date primary key, tokens int not null);
+
 create table if not exists opt_outs (
   tenant_id text not null,
   customer_key text not null,

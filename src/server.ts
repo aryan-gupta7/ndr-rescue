@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import fastifyStatic from "@fastify/static";
 import Fastify from "fastify";
 import { config } from "./config.ts";
+import { istDate } from "./clock.ts";
 import { closeDb, initDb, one } from "./db.ts";
 import { ingestState, liveTenant, poll, setDemoTenant, setLiveTenant } from "./ingest.ts";
 import { chaseDue, chaseSilent, retryWrites } from "./orchestrator.ts";
@@ -11,7 +12,7 @@ import { consoleRoutes } from "./routes/console.ts";
 import { evalRoutes } from "./routes/eval.ts";
 import { tmsFor } from "./tenants.ts";
 import { TmsError } from "./tms/client.ts";
-import { llmEnabled } from "./agent/llm.ts";
+import { llmEnabled, llmState, restoreLlmUse } from "./agent/llm.ts";
 
 export async function buildApp() {
   // No request logging: URLs hold chat tokens and bodies hold addresses.
@@ -34,7 +35,7 @@ export async function buildApp() {
   // Does not ask the database, or the uptime ping would keep a free one awake all month. /healthz?db=1 does.
   app.get<{ Querystring: { db?: string } }>("/healthz", async (req) => {
     if (req.query.db) await one("select 1");
-    return { ok: true, reader: llmEnabled() ? "rules+llm" : "rules", last_poll_at: ingestState.last_poll_at };
+    return { ok: true, ai: llmState(), last_poll_at: ingestState.last_poll_at };
   });
 
   chatRoutes(app);
@@ -59,6 +60,8 @@ function every(sec: number, job: () => Promise<unknown>) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await initDb();
+  const used = await one("select tokens from llm_days where day=$1", [istDate()]);
+  if (used) restoreLlmUse(istDate(), used.tokens);
   await setLiveTenant();
   await setDemoTenant();
   const app = await buildApp();

@@ -24,6 +24,7 @@ export interface Reading {
   dayRefused: boolean; // rules out a day without giving another
   manyDays: boolean; // names more than one day, so the rules may have picked the wrong one
   manySlots: boolean;
+  cancelSure: boolean; // the rules found the cancellation words themselves; a return needs that or a plain yes
   doubt: boolean; // a maybe, a condition or a question: never a yes
   plainYes: boolean; // nothing in the message but the yes
   familyOrdered: boolean; // names a family member as the one who ordered
@@ -38,7 +39,7 @@ export interface Reading {
 
 export const emptyReading = (): Reading => ({
   lang: null, optOut: false, abuse: false, human: false, yes: false, no: false, wantsDelivery: false, cancel: null,
-  prepaid: false, priceAsk: false, offTopic: false, thanks: false, hello: false, askOrder: false, askWho: false, needsDesk: false, dayRefused: false, manyDays: false, manySlots: false, doubt: false, plainYes: false, familyOrdered: false, addressWrong: false, addressOk: false,
+  prepaid: false, priceAsk: false, offTopic: false, thanks: false, hello: false, askOrder: false, askWho: false, needsDesk: false, dayRefused: false, manyDays: false, manySlots: false, cancelSure: false, doubt: false, plainYes: false, familyOrdered: false, addressWrong: false, addressOk: false,
   dayOffset: null, slot: null, line1: null, landmark: null, pincode: null,
 });
 
@@ -59,6 +60,7 @@ export interface State {
   addressDone: boolean;
   prepaidDone: boolean;
   booked: boolean;
+  llmCalls?: number; // model calls spent on this chat
   confused: number; // messages in a row we could not use
 }
 

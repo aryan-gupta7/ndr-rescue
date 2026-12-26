@@ -33,7 +33,8 @@ export const config = {
     extra: JSON.parse(e.LLM_EXTRA_JSON || '{"thinking":{"type":"disabled"},"top_k":1}') as Record<string, unknown>,
     maxTokens: num(e.LLM_MAX_TOKENS, 200),
     // The chat link is public, so a stranger could empty the account. Past this we use the rules alone until midnight IST.
-    dailyTokens: num(e.LLM_DAILY_TOKENS, 150_000),
+    dailyTokens: num(e.LLM_DAILY_TOKENS, 300_000),
+    callsPerChat: num(e.LLM_CALLS_PER_CHAT, 20),
     cacheFile: e.LLM_CACHE_FILE ?? "", // for the eval: keeps answers between runs, so a repeat costs nothing
     usageFile: e.LLM_USAGE_FILE ?? "", // for the eval: one line of token counts per call
     timeoutMs: num(e.LLM_TIMEOUT_MS, 8000),

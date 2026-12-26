@@ -91,12 +91,12 @@ const HEDGE = re(
 );
 /** Signs that a message with a "yes" word in it is not a yes to our question: a question back, a condition, a refusal. */
 const DOUBT = re(
-  "but|however|except|unless|can'?t|cannot|won'?t|wont|par|lekin|magar|parantu|aana|aanaa|aanal|what|why|who|when|where|which|how|kya|kyu|kyun|kyon|kaun|kab|kahan|kaise|kaunsa|enna|yaaru|yen|eppo|eppadi|enga|is (?:this|it|that)|are you|do you|(?<=\\p{L} )(?:ya|or)",
-  "\\?|？|लेकिन|मगर|पर(?![\\p{L}\\p{M}])|क्या|क्यों|कौन|कब|कहाँ|कैसे|(?<=\\s)या(?![\\p{L}\\p{M}])|ஆனா|ஆனால்|என்ன|யார்|ஏன்|எப்போ|எங்க|அல்லது",
+  "but|however|except|unless|can'?t|cannot|won'?t|wont|par|lekin|magar|parantu|aanal|provided|as long as|so long as|only if|if|assuming|subject to|agar|yadi|(?:must|could|might|may) (?:be|have)|let (?:him|her|them)|ask (?:him|her|them)|(?:puchna|poochna) \\w+|ho sakta|what|why|who|when|where|which|how|kya|kyu|kyun|kyon|kaun|kab|kahan|kaise|kaunsa|enna|yaaru|yen|eppo|eppadi|enga|is (?:this|it|that)|are you|do you|(?<=\\p{L} )(?:ya|or)",
+  "\\?|？|अगर|यदि|बशर्ते|हो सकता|पूछना|இருந்தா|लेकिन|मगर|पर(?![\\p{L}\\p{M}])|क्या|क्यों|कौन|कब|कहाँ|कैसे|(?<=\\s)या(?![\\p{L}\\p{M}])|ஆனா|ஆனால்|என்ன|யார்|ஏன்|எப்போ|எங்க|அல்லது",
 );
 // Words that may go with a yes without changing it.
 const WITH_YES = /(?<![\p{L}\p{M}\p{N}])(?:please|pls|plz|sir|madam|bhai|bhaiya|bhaiyya|ji|bro|anna|akka|yaar|it|its|it's|is|that|that's|thats|this|the|i|am|very|much|all|book|confirm|do|done|send|go|ahead|kar|karo|kardo|krdo|kardijiye|kijiye|do|de|dijiye|bhej|bhejo|bhejdo|hai|hain|h|ab|bilkul|ek|dum|pannunga|pannu|panni|podunga|idhu|adhu|dhaan|now|thanks|thank|you|address|time|slot|works|for|me|on|at|in|ko|mein|me|se|wala|only|and|aur|है|हैं|जी|कर|करो|दो|दीजिए|कीजिए|भेज|अब|बिल्कुल|भाई|को|में|यह|ये|बुक|பண்ணுங்க|செய்யுங்கள்|அனுப்புங்க|அனுப்புங்கள்|இது|அது|தான்|இப்ப)(?![\p{L}\p{M}\p{N}])/giu;
-const FAMILY_ORDERED = /(?<!\p{L})(?:(?:my|mera|mere|meri|en|enga) )?(?:brother|sister|wife|husband|son|daughter|mom|mother|dad|father|family|(?:bhai|behen|didi|beti|beta|bete|papa|mummy|biwi|pati)(?: ne)|thambi|anna|akka|thangachi|amma|appa|भाई ने|बहन ने|बेटे ने|बेटी ने|पत्नी ने|पति ने|அண்ணன்|தம்பி|அக்கா|தங்கை|அம்மா|அப்பா|மனைவி|கணவர்)(?!\p{L})/iu;
+const FAMILY_ORDERED = /(?<!\p{L})(?:(?:my|the|mera|mere|meri|en|enga) )?(?:room ?mate|flat ?mate|neighbou?rs?|friend|cousin|padosi|dost|पड़ोसी|दोस्त|நண்பர்|பக்கத்து வீட்ட\p{L}*|brother|sister|wife|husband|son|daughter|mom|mother|dad|father|family|(?:bhai|behen|didi|beti|beta|bete|papa|mummy|biwi|pati)(?: ne)|thambi|anna|akka|thangachi|amma|appa|भाई ने|बहन ने|बेटे ने|बेटी ने|पत्नी ने|पति ने|அண்ணன்|தம்பி|அக்கா|தங்கை|அம்மா|அப்பா|மனைவி|கணவர்)(?!\p{L})/iu;
 
 const NO = re(
   "no|nope|nah|not correct|not right|incorrect|nahi|nahin|nhi|nai|galat|mat karo|illa|illai|illainga|thappu|wrong|wait|ruko",
@@ -377,6 +377,7 @@ export function readByRules(text: string, asked: Field | null = null): Reading {
   if (r.cancel === "not_wanted" && (r.dayOffset !== null || r.slot || r.prepaid || noPrice) && !CANCEL_CLEARLY.test(rest)) r.cancel = null;
   // "I didn't order this... oh wait, my brother did, send it"
   if (r.cancel === "not_ordered" && /(?<!\p{L})(?:brother|sister|wife|husband|son|daughter|mom|dad|bhai|behen|beti|beta|papa|mummy|भाई|बहन|बेटे|बेटी|पत्नी|அண்ணன்|தம்பி|அக்கா|தங்கை)(?!\p{L})/iu.test(rest) && WANTS.test(rest)) r.cancel = null;
+  r.cancelSure = !!r.cancel;
   r.wantsDelivery = (keepIt || WANTS.test(rest) || r.dayOffset !== null || r.slot !== null) && !r.cancel;
   // "No discount then, ok" and "koi baat nahi" are not a no to our question.
   const answer = rest.replace(new RegExp(NO_PRICE.source, "giu"), " ").replace(/(?:kyun?|why) (?:nahi|nahin|nhi|not)/giu, " haan ").replace(/koi (?:baat|bat|problem) (?:nahi|nahin|nhi)|no (?:problem|issues?|worries)|कोई बात नहीं|பரவாயில்ல\p{M}*/giu, " ");
@@ -388,7 +389,8 @@ export function readByRules(text: string, asked: Field | null = null): Reading {
   if (r.offTopic && !r.slot && !WANTS.test(rest)) r.dayOffset = null; // "weather today?"
   if (r.hello) r.slot = null; // "good evening"
   r.no = NO.test(answer) && !hasAddress;
-  r.doubt = HEDGE.test(answer) || DOUBT.test(answer);
+  // "Aana" is "but" in Tamil and "come" in Hindi.
+  r.doubt = HEDGE.test(answer) || DOUBT.test(answer) || (r.lang === "ta" && /(?<!\p{L})aanaa?(?!\p{L})/iu.test(answer));
   r.familyOrdered = FAMILY_ORDERED.test(answer);
   if (YES.test(answer) && !r.no && !r.doubt) {
     // A yes word somewhere is not enough. Take away the yes words, polite words, and the day and slot

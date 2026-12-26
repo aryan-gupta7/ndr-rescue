@@ -22,6 +22,7 @@ Reply with one line of JSON holding ONLY the keys that apply. Leave out everythi
 "human": true only if they want to talk to a person instead of a bot now. Not for questions such as whether the courier will call first, and not for complaints about past calls.
 "yes": true if they agree to or confirm what we last asked. Not if they add a doubt, a condition or a question.
 "no": true if they reject what we last asked
+"unsure": true if they are undecided, agree only under a condition ("fine if my sister is home"), or say someone else must decide or probably ordered it
 "wantsDelivery": true if they want the parcel delivered
 "cancel": "not_ordered" if they say they did not order it or it is a wrong number, "not_wanted" if they want it returned or cancelled. Never when they say NOT to return or cancel it.
 "prepaid": true if they want to pay online instead of cash
@@ -41,6 +42,15 @@ if (config.llm.cacheFile && existsSync(config.llm.cacheFile)) for (const l of re
 /** Token use since start-up, and today's use against the daily limit. */
 export const llmUsage = { calls: 0, cacheHits: 0, failures: 0, tokensIn: 0, tokensOut: 0, day: "", today: 0 };
 let pausedUntil = 0;
+
+/** For /healthz and the console, so a switched-off model does not go unnoticed. */
+export function llmState(): "off" | "on" | "paused: daily limit" | "paused: provider refused" {
+  if (!llmEnabled()) return "off";
+  if (llmUsage.day === istDate() && llmUsage.today >= config.llm.dailyTokens) return "paused: daily limit";
+  return Date.now() < pausedUntil ? "paused: provider refused" : "on";
+}
+/** The day's count is kept in the database, so a restart does not reset the limit. */
+export const restoreLlmUse = (day: string, tokens: number) => void Object.assign(llmUsage, { day, today: tokens });
 
 /** Returns null on any failure. The caller then uses the rules alone. */
 export async function readByLlm(masked: string, ourQuestion: string, plan?: string): Promise<{ reading: Reading; costInr: number } | null> {
@@ -90,6 +100,7 @@ export async function readByLlm(masked: string, ourQuestion: string, plan?: stri
 /** Trust nothing: every field is checked against its allowed values. Address fields are never taken from the LLM. */
 export function parseReading(j: any): Reading {
   const r = emptyReading();
+  r.doubt = j.unsure === true;
   for (const k of ["optOut", "abuse", "human", "yes", "no", "wantsDelivery", "prepaid", "priceAsk", "offTopic", "thanks", "addressWrong", "addressOk"] as const) r[k] = j[k] === true;
   if (LANGS.includes(j.lang)) r.lang = j.lang;
   if (j.cancel === "not_ordered" || j.cancel === "not_wanted") r.cancel = j.cancel;
