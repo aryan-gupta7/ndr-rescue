@@ -211,3 +211,13 @@ test("'yes' and at once 'thanks' still books", async () => {
   await Promise.all([handleMessage(c.id, "yes"), handleMessage(c.id, "thanks")]);
   assert.equal(w.writes(c.awb, "reattempt").length, 1);
 });
+
+test("a return still waiting for the TMS is dropped when the customer wants the parcel after all", async () => {
+  const c = await w.chat({ reason_code: "CUSTOMER_REFUSED" });
+  await handleMessage(c.id, "I never ordered this");
+  const row = await conv(c.id);
+  await one("insert into writes (conversation_id, tenant_id, awb, ndr_id, kind, payload, idem_key, requested_by, next_try_at) values ($1,$2,$3,$4,'rto',$5,$6,'agent', now() + interval '1 hour')",
+    [c.id, row.tenant_id, c.awb, row.ndr_id, JSON.stringify({ kind: "rto", reason: "x" }), `${c.awb}:late`]);
+  await handleMessage(c.id, "actually I want it, please deliver");
+  assert.equal((await one("select status from writes where idem_key=$1", [`${c.awb}:late`]))!.status, "cancelled");
+});

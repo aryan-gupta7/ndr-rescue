@@ -152,7 +152,7 @@ export class TmsClient {
   }
 
   registerWebhook(url: string) {
-    return this.call("POST", "/v1/webhooks", { body: { url }, idemKey: `webhook:${url}`, priority: "background" });
+    return this.call("POST", "/v1/webhooks", { body: { url }, idemKey: `webhook:${url}` });
   }
 
   createSandboxNdr(reason_code: string, language: string, customer_name: string) {

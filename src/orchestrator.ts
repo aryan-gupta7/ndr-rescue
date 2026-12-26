@@ -178,7 +178,8 @@ async function handle(id: string, text: string, clientId: string | null): Promis
   const inFlight = await writeInFlight(id);
   if (inFlight && !reading.optOut) {
     const p = inFlight.payload as Action;
-    const other = !!reading.cancel || reading.dayRefused || (reading.no && !reading.yes) || (p.kind === "reattempt" && ((reading.dayOffset !== null && istDate(reading.dayOffset) !== p.date) || (!!reading.slot && reading.slot !== p.slot)));
+    const other = (p.kind !== "rto" && !!reading.cancel) || (p.kind === "rto" && !reading.yes && (reading.wantsDelivery || reading.prepaid || reading.dayOffset !== null || !!reading.slot)) ||
+      (p.kind === "address" && !!(reading.line1 || reading.landmark || reading.pincode)) || reading.dayRefused || (reading.no && !reading.yes) || (p.kind === "reattempt" && ((reading.dayOffset !== null && istDate(reading.dayOffset) !== p.date) || (!!reading.slot && reading.slot !== p.slot)));
     if (other) await cancelPending(id, "Customer changed their mind");
   }
   // Otherwise don't start a second one.
