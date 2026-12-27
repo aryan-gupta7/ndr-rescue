@@ -1,6 +1,6 @@
 # HTTP API
 
-All JSON. Errors: `{"error":{"code","message"}}` with a 4xx/5xx status. Times are ISO UTC; show them in IST.
+Everything is JSON. Errors are `{"error":{"code","message"}}` with a 4xx/5xx status. Times are in UTC (ISO format), so convert them to IST for display.
 
 ## Customer chat (no login; the token is an unguessable link)
 - `GET /c/:token` the chat page
@@ -27,7 +27,7 @@ All JSON. Errors: `{"error":{"code","message"}}` with a 4xx/5xx status. Times ar
 - `POST /api/console/conversations/:id/takeover` stop the agent, desk controls the chat
 - `POST /api/console/conversations/:id/release` give it back to the agent
 - `POST /api/console/conversations/:id/messages` `{text}` send as the desk (must have taken over; 409 `OPTED_OUT` if the customer said STOP)
-- `POST /api/console/conversations/:id/action` `{kind:"reattempt",date,slot}` | `{kind:"rto",reason}` | `{kind:"prepaid"}` | `{kind:"address",line1,landmark,pincode}` -> updated detail. `409 ALREADY_SCHEDULED` if a re-attempt exists; resend with `override:true` after the user confirms. `200` does not mean booked: check that the last entry in `writes` is `done`, not `pending`. The customer is told once it is done.
+- `POST /api/console/conversations/:id/action` `{kind:"reattempt",date,slot}` | `{kind:"rto",reason}` | `{kind:"prepaid"}` | `{kind:"address",line1,landmark,pincode}` -> updated detail. `409 ALREADY_SCHEDULED` if a re-attempt exists; resend with `override:true` after the user confirms. A `200` can also mean the write is still `pending`, so check the last entry in `writes`. The customer is told once it is `done`.
 - `POST /api/console/conversations/:id/resolve` `{note}` close a handed-over chat
 - `GET /api/console/metrics` -> `{total, contacted, contacted_within_30m_pct, replied, reply_rate_pct, rescued, rescue_rate_pct, rto, opted_out, needs_attention, silent, backlog, median_resolve_min, writes_failed, double_bookings, ai, llm_cost_inr, cost_per_rescue_inr, by_reason:[{reason_code,total,contacted,rescued}], by_brand:[{brand,total,contacted,rescued}], by_lang:[{lang,contacted,rescued}], ingest:{last_poll_at,last_error,seen}}` (percentages, medians and cost per rescue may be `null`)
 
@@ -39,7 +39,7 @@ All JSON. Errors: `{"error":{"code","message"}}` with a 4xx/5xx status. Times ar
 
 ## Service
 - `GET /healthz` -> `{ok, ai, last_poll_at}`. Does not touch the database; `?db=1` does.
-- `POST /webhooks/tms/<hash of the secret>` -> 202. Only a hint: we fetch the NDR ourselves.
+- `POST /webhooks/tms/<hash of the secret>` -> 202. The body is only used to know which AWB to fetch.
 
 ## Test hooks (only when EVAL_HOOKS=1)
 - `POST /api/eval/conversations` `{awb, tms_api_key}` -> `{conversation_id, messages:[{text}]}`
